@@ -57,7 +57,7 @@ struct ExamPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("ÇIKMIŞLAR · \(state.notebookTitle)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("\(state.driveReady ? "ÇIKMIŞLAR" : "SORULAR") · \(state.notebookTitle)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if state.examsLoading { ProgressView().controlSize(.small) }
                 else {
@@ -66,7 +66,8 @@ struct ExamPicker: View {
                 }
             }
             if state.years.isEmpty {
-                Text(state.examsLoading ? "Çıkmışlar Drive'dan taranıyor…"
+                Text(!state.driveReady ? "Soruları görmek için Drive'a giriş yapmanız gerekmektedir."
+                     : state.examsLoading ? "Çıkmışlar Drive'dan taranıyor…"
                      : (state.examsError.map { "Çıkmışlar alınamadı: \($0)" } ?? "Bu modül için çıkmış bulunamadı."))
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -267,7 +268,7 @@ struct RightPane: View {
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 36)).foregroundStyle(.tertiary)
-                Text("Yukarıdan bir çıkmış seç").foregroundStyle(.secondary)
+                Text(state.driveReady ? "Yukarıdan bir çıkmış seç" : "Giriş yaptıktan sonra yukarıdan bir soru dosyası seç").foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

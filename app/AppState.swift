@@ -56,6 +56,20 @@ final class AppState: ObservableObject {
         return nil
     }
 
+    /// Drive bağlı (ya da hâlâ kontrol ediliyor)
+    var driveReady: Bool {
+        switch connections[.drive] ?? .unknown { case .ok, .checking, .unknown: return true; default: return false }
+    }
+    /// Eksik girişler: ekranda "Giriş yapmanız gerekmektedir" uyarısı için
+    var missingLogins: [String] {
+        let checking = connections.values.contains { $0 == .checking || $0 == .unknown }
+        if checking { return [] }
+        var out: [String] = []
+        if connections[.drive] != .ok { out.append("Google Drive") }
+        if availableProviders.isEmpty { out.append("en az bir yapay zekâ modeli (Claude, Gemini ya da GPT)") }
+        return out
+    }
+
     /// Giriş yapılmış model sağlayıcıları
     var availableProviders: [String] {
         Self.providers.filter { (connections[Service(rawValue: $0)!] ?? .unknown).present }

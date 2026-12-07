@@ -1,5 +1,21 @@
 # Değişiklikler
 
+## 0.9.2 — 2026-12-07
+
+### Değişenler
+- Uygulamanın adı **Tıp Fakültesi Soru Çözüm Botu** oldu; kurum adı ve logosu kaldırıldı, yerine özgün Asklepios asası logosu geldi.
+- Giriş ekranındaki imza büyütüldü.
+- Çözülmekte olan soru, soru şeridinde yumuşak "nefes alan" bir vurguyla gösterilir.
+- Giriş yapılmadan önce arayüzde yalnızca "soru" ifadesi kullanılır.
+
+### Eklenenler
+- İlk açılışta ders notlarının **yerel indirmeden** mi **NotebookLM'den** mi okunacağı seçilir (sonradan Ayarlar'dan değiştirilebilir).
+- Hiçbir hesaba giriş yapılmadan da uygulama açılır; ekranda "Giriş yapmanız gerekmektedir" uyarısı ve giriş düğmesi görünür.
+- Çift tıklanabilir `Kurulum.command`; kurulum bitince uygulama otomatik açılır.
+
+### Düzeltilenler
+- Uygulama tek pencere olarak açılır (bazı ilk açılışlarda pencerenin görünmemesi giderildi).
+
 ## 0.9.1 — 2026-12-07
 
 ### Hız

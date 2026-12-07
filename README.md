@@ -121,7 +121,7 @@ Kurulum.command         Çift tıklanabilir kurulum (install.sh'yi çalıştır�
 
 ## Sürüm
 
-Güncel sürüm: **0.9.1**. Değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bak.
+Güncel sürüm: **0.9.2**. Değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bak.
 
 ## Notlar
 

@@ -5,7 +5,8 @@ struct CikmisCozucuApp: App {
     @StateObject private var state = AppState()
 
     var body: some Scene {
-        WindowGroup("Tıp Fakültesi Soru Çözüm Botu") {
+        // Tek ana pencere: her açılışta kesin görünür (WindowGroup bazen pencere açmadan başlıyordu)
+        Window("Tıp Fakültesi Soru Çözüm Botu", id: "main") {
             ZStack {
                 ContentView()
                 if state.showWelcome {
@@ -80,6 +81,7 @@ struct SolutionPane: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
+            if !state.missingLogins.isEmpty { LoginBanner() }
             // Üst: çözüm · Alt: sohbet (aradaki çizgi sürüklenerek yükseklik ayarlanır)
             SplitView(vertical: false, autosave: "SolutionSplit", panes: [
                 .init(view: AnyView(SolutionBody().environmentObject(state)), min: 160, initial: nil, holding: 200),
@@ -100,7 +102,8 @@ struct SolutionBody: View {
     var body: some View {
         MarkdownView(markdown: state.solutionMarkdown,
                      placeholder: state.solving ? "Kaynaklar taranıyor, çözüm hazırlanıyor…"
-                                                : "Sağdan bir çıkmış aç ve soru numarasına tıkla.<br>Çözüm 5 aşamalı şablonla burada görünecek.",
+                                                : (state.driveReady ? "Sağdan bir çıkmış aç ve soru numarasına tıkla.<br>Çözüm 5 aşamalı şablonla burada görünecek."
+                                                   : "Giriş yaptıktan sonra sağdan bir soru seç.<br>Çözüm 5 aşamalı şablonla burada görünecek."),
                      follow: state.solving)
     }
 }
@@ -177,3 +180,25 @@ struct ChatInput: View {
 }
 
 struct PickTarget: Identifiable { let id: Int }
+
+/// Giriş yapılmamışken ana ekranda görünen uyarı
+struct LoginBanner: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.exclamationmark")
+                .font(.system(size: 22)).foregroundStyle(WelcomeView.pink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Giriş yapmanız gerekmektedir").font(.headline)
+                Text("Soru çözmek için şunlara giriş yapın: " + state.missingLogins.joined(separator: " ve ") + ".")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Giriş yap") { withAnimation { state.showWelcome = true } }
+                .buttonStyle(.borderedProminent).tint(WelcomeView.pink)
+        }
+        .padding(14)
+        .background(WelcomeView.pink.opacity(0.10))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}

@@ -187,6 +187,17 @@ struct WelcomeView: View {
                     ForEach(state.modules(for: state.donem), id: \.self) { Text("Modül \($0)").tag($0) }
                 }
             }
+            Divider().padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Ders notları nereden okunsun?").font(.callout.weight(.medium))
+                Picker("", selection: $state.useNotebookLM) {
+                    Text("Yerel indirme (hızlı)").tag(false)
+                    Text("NotebookLM").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                Text("Daha sonra ayarlardan değiştirebilirsiniz.")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
         }
     }
 
