@@ -1,8 +1,8 @@
 # Tıp Fakültesi Soru Çözüm Botu
 
-> **Gayrıresmi bağımsız öğrenci projesidir.** Herhangi bir üniversite ya da fakülte ile resmî bir bağlantısı yoktur; onlar tarafından onaylanmamıştır.
+> Bağımsız bir öğrenci projesidir; herhangi bir üniversite ya da fakülteyle resmî bir bağlantısı yoktur ve onlar tarafından onaylanmamıştır.
 
-Tıp fakültesi preklinik dönemlerinin (Dönem 1–3) çıkmış sorularını, **kendi ders notlarına dayanarak** 5 aşamalı teknikle çözen bir macOS uygulaması.
+Legal sebeplerle adını yazamadığım ama herkesin bildiği tıp fakültesinin preklinik dönemlerinin (Dönem 1–3) çıkmış sorularını, **kendi ders notlarına dayanarak** 5 aşamalı teknikle çözen bir macOS uygulaması.
 
 Çıkmış PDF'ini açıp soru numarasına tıklıyorsun. Uygulama konunun hangi derste anlatıldığını, dersin hocasını ve ders notundaki ilgili bölümü buluyor. Ardından seçtiğin yapay zekâ modelleriyle (Claude, Gemini, GPT) açıklamalı bir çözüm yazıyor.
 

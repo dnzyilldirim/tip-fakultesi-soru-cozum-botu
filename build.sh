@@ -6,7 +6,7 @@ NAME="Tıp Fakültesi Soru Çözüm Botu"; BID=com.denizyildirim.cikmiscozucu; C
 # TEST=1 ./build.sh → ayrı ad/kimlik/önbellekle sıfırdan açılan test kopyası
 if [ -n "$TEST" ]; then NAME="Soru Botu TEST"; BID=local.sorubotu.test; CACHE=SoruBotuTest; ISO=true; fi
 APP="/Applications/$NAME.app"
-rm -rf ~/Applications/"Tıp Fakültesi Soru Çözüm Botu.app" "/Applications/Tıp Fakültesi Soru Çözüm Botu.app"
+rm -rf ~/Applications/"Tıp Fakültesi Soru Çözüm Botu.app" "/Applications/Tıp Fakültesi Soru Çözüm Botu.app" "/Applications/Tıp Fakültesi Soru Çözüm Botu.app"
 rm -rf ~/Applications/"Çıkmış Çözücü.app"
 # İmza: "Apple Development" sertifikası varsa onu, yoksa yerel (ad-hoc) imzayı kullan
 if [ -z "$SIGN" ]; then

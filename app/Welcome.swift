@@ -69,12 +69,11 @@ struct WelcomeView: View {
             .scaleEffect(appeared ? 1 : 0.85).opacity(appeared ? 1 : 0)
 
             VStack(spacing: 4) {
-                Text("GAYRIRESMİ").font(.system(size: 11, weight: .bold)).tracking(2.5)
-                    .foregroundStyle(Self.pink)
-                    .padding(.horizontal, 10).padding(.vertical, 3)
-                    .background(Self.pink.opacity(0.12), in: Capsule())
-                    .padding(.bottom, 2)
-                Text("Tıp Fakültesi").font(.system(size: 30, weight: .bold, design: .rounded))
+                Text("Legal Sebeplerle Adını Yazamadığım Ama Herkesin Bildiği Tıp Fakültesi")
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 560)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Soru Çözüm Botu").font(.system(size: 20, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
                 Button { showHowTo = true } label: {
                     Label("Nasıl kullanılır?", systemImage: "questionmark.circle")
