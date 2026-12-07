@@ -797,15 +797,20 @@ def cmd_solve(req: dict):
         run_model(main, build_prompt(q, reference), delta)
 
     elif mode == "birlikte":
-        emit(type="status", text="İkinci görüşler hazırlanıyor: " + ", ".join(part_label(o) for o in others))
+        # Hız için paralel: ana model hemen yazmaya başlar; ikinci görüşler aynı anda hazırlanıp sona eklenir
+        emit(type="status", text=f"{part_label(main)} çözüyor · ikinci görüş: " + ", ".join(part_label(o) for o in others))
+        second = SECOND_OPINION.format(question=q, reference=reference)
         with cf.ThreadPoolExecutor(len(others)) as ex:
-            views = list(ex.map(lambda o: (o, run_model(o, build_prompt(q, reference))), others))
-        emit(type="status", text=f"{part_label(main)} ana çözümü yazıyor…")
-        extra = "\n".join(f"""
-İKİNCİ GÖRÜŞ ({part_label(o)} — tamamlayıcıdır; ana omurga ve ağırlık senin analizinde olsun, buradan yalnızca eksik kalan değerli noktaları sentezle):
-{v}
-""" for o, v in views)
-        run_model(main, build_prompt(q, reference, extra), delta)
+            futs = [(o, ex.submit(run_model, o, second)) for o in others]
+            run_model(main, build_prompt(q, reference), delta)
+            for o, f in futs:
+                if not f.done():
+                    emit(type="status", text=f"{part_label(o)} ikinci görüşü tamamlıyor…")
+                try:
+                    v = f.result()
+                    delta(f"\n\n---\n\n### İkinci Görüş — {part_label(o)}\n\n{v.strip()}\n")
+                except Exception as e:  # noqa: BLE001
+                    log(f"ikinci görüş alınamadı: {e}")
 
     else:  # ekstra: tümü paralel, eşit ağırlıklı sentez
         emit(type="status", text="Paralel analiz: " + ", ".join(part_label(p) for p in parts))
@@ -822,6 +827,22 @@ Yanıtın sonuna "### 6. Çıkma Potansiyeli Olan 2 Yeni Soru" başlığıyla, r
         run_model(main, build_prompt(q, reference, extra), delta)
 
     emit(type="done")
+
+
+SECOND_OPINION = """Bir tıp fakültesi çıkmış sorusu için KISA bir ikinci görüş yaz. Başka bir model ayrıntılı çözümü zaten yazıyor; sen yalnızca kontrol notu ver.
+
+{priority}
+
+KÜRSÜ / DERS NOTU REFERANSI:
+{reference}
+
+SORU:
+{question}
+
+Biçim (Markdown, en fazla ~12 satır):
+**Doğru cevap:** <şık> — tek cümle gerekçe
+- 2-4 maddede kilit ayırt edici bilgi (ders notuna dayanarak)
+- Varsa dikkat edilmesi gereken tuzak / tartışmalı nokta""".replace("{priority}", PRIORITY)
 
 
 CHAT_NLM = """Bir öğrenci aşağıdaki çıkmış soru üzerine ek bir soru soruyor. YALNIZCA bu not defterindeki kaynaklara dayanarak ek soruyla ilgili ders notu bilgilerini madde madde ver.

@@ -42,10 +42,10 @@ struct MarkdownView: NSViewRepresentable {
 
     func updateNSView(_ w: WKWebView, context: Context) {
         let family = fontName == "System" ? "-apple-system, system-ui" : "'\(fontName)', -apple-system"
-        let size = compact ? max(11, fontSize - 3) : fontSize
+        let size = fontSize
         let payload: [String: Any] = ["md": markdown, "ph": placeholder, "font": family,
                                       "size": size, "lh": lineSpacing,
-                                      "follow": follow, "sk": scrollKey]
+                                      "follow": follow, "sk": scrollKey, "compact": compact]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
         let run = { w.evaluateJavaScript("render(\(json))") }
@@ -73,6 +73,12 @@ struct MarkdownView: NSViewRepresentable {
         code { font-family: ui-monospace, Menlo; font-size: .9em; background: color-mix(in srgb, CanvasText 8%, transparent);
                padding: 1px 4px; border-radius: 4px; }
         hr { border: none; border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent); margin: 1.4em 0; }
+        body.compact { padding: 10px 12px 24px; }
+        body.compact h1 { font-size: 1.12em; } body.compact h2 { font-size: 1.06em; }
+        body.compact h3 { font-size: 1.0em; } body.compact h4 { font-size: .95em; }
+        body.compact h1, body.compact h2, body.compact h3 { margin: .9em 0 .35em; }
+        body.compact table { font-size: .85em; } body.compact th, body.compact td { padding: 4px 6px; }
+        body.compact ul, body.compact ol { padding-left: 1.2em; }
         .me { margin: 1.6em 0 .8em auto; max-width: 80%; width: fit-content; padding: .6em .9em; border-radius: 14px;
                background: color-mix(in srgb, #3b82f6 18%, transparent); white-space: normal; }
         .typing { color: color-mix(in srgb, CanvasText 45%, transparent); font-style: italic; }
@@ -82,7 +88,11 @@ struct MarkdownView: NSViewRepresentable {
         <script>
         function render(p) {
           document.body.style.fontFamily = p.font;
-          document.body.style.fontSize = p.size + 'px';
+          // Dar panelde (özet): yazı panel genişliğine göre ölçeklenir, başlıklar orantılı küçülür
+          window.__p = p;
+          const size = p.compact ? Math.max(10.5, Math.min(p.size, window.innerWidth / 21)) : p.size;
+          document.body.style.fontSize = size + 'px';
+          document.body.classList.toggle('compact', !!p.compact);
           document.body.style.lineHeight = p.lh;
           // [!IMPORTANT] gibi uyarı etiketlerini temizle
           const md = (p.md || '').replace(/^>\\s*\\[!(IMPORTANT|NOTE|TIP|WARNING|CAUTION)\\]\\s*$/gm, '>');
@@ -90,6 +100,7 @@ struct MarkdownView: NSViewRepresentable {
           document.body.innerHTML = md.trim() ? marked.parse(md) : '<div class="ph">' + (p.ph || '') + '</div>';
           if ((atBottom && p.follow) || p.sk !== window.__sk) { window.__sk = p.sk; if (p.sk) window.scrollTo(0, document.body.scrollHeight); }
         }
+        window.addEventListener('resize', () => { if (window.__p && window.__p.compact) render(window.__p); });
         </script></head><body></body></html>
         """
     }

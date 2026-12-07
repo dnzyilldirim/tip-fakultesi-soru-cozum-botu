@@ -1,5 +1,20 @@
 # Değişiklikler
 
+## 0.9.1 — 2026-12-07
+
+### Hız
+- **Birlikte modu paralel:** Ana model hemen yazmaya başlar; ikinci görüş aynı anda hazırlanıp çözümün sonuna eklenir. Örnek soruda ilk yazı ~90 sn → ~8 sn, toplam ~2 dk → ~30 sn.
+- **Sonraki soru önceden çözülür:** Bir çözümü okurken sıradaki soru arka planda çözülür, tıklayınca anında açılır (Ayarlar'dan kapatılabilir).
+- Yavaş modeller (Gemini Orchestrator) model seçiminde işaretlenir.
+
+### Eklenenler
+- `install.sh`: neyin kurulacağını listeleyip onay alan kurulum scripti.
+- Dönem, seçilen Drive klasörünün adından anlaşılır; dönem seçimi Ayarlar'a taşındı.
+
+### Değişenler
+- Tek modele giriş yapılmışsa Birlikte ve Ekstra detay modları gizlenir.
+- Özet paneli dar alanda içeriği panel genişliğine göre ölçekler; başlıklar orantılı küçülür.
+
 ## 0.9.0 — 2026-12-07
 
 İlk yayımlanan sürüm.

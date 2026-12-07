@@ -44,9 +44,29 @@ uv tool install notebooklm-mcp-server
 
 ## Kurulum
 
+### Kolay kurulum (önerilen)
+
+Terminal'e şunu yapıştır:
+
 ```bash
-git clone <bu-repo-adresi>
-cd <repo-klasörü>
+curl -fsSL https://raw.githubusercontent.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/main/install.sh | bash
+```
+
+Script önce bilgisayarını kontrol eder ve neyin kurulu, neyin eksik olduğunu listeler. Eksikleri kurmadan önce **"otomatik kurulmasını istiyor musunuz?"** diye sorar:
+
+- **uv** ve **notebooklm-mcp-server:** uygulamanın Python arka ucu
+- **Claude Code:** Claude modelleri
+- **Uygulama:** son sürüm GitHub'dan indirilip Uygulamalar klasörüne kopyalanır
+- **Codex CLI** (isteğe bağlı, ayrıca sorulur): GPT modelleri
+- **Antigravity** (Gemini ve Google Drive eklentisi) otomatik kurulamaz; script indirme sayfasını açar ve adımları gösterir.
+
+### Kaynak koddan
+
+```bash
+git clone https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu.git
+cd tip-fakultesi-soru-cozum-botu
+./install.sh        # eksikleri kurar ve uygulamayı derler
+# ya da yalnızca derlemek için:
 ./build.sh
 ```
 
@@ -93,12 +113,13 @@ backend/
   prompt5.txt           5 aşamalı çözüm şablonu
   vendor/               Drive ve NotebookLM yardımcıları
 tools/pdftext.swift     PDF metin çıkarıcı (arka uç için)
-build.sh                Derleme ve kurulum scripti
+build.sh                Derleme scripti
+install.sh              Bağımlılıkları kontrol edip kuran kurulum scripti
 ```
 
 ## Sürüm
 
-Güncel sürüm: **0.9.0**. Değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bak.
+Güncel sürüm: **0.9.1**. Değişiklikler için [CHANGELOG.md](CHANGELOG.md) dosyasına bak.
 
 ## Notlar
 

@@ -22,7 +22,10 @@ final class AppState: ObservableObject {
     @Published var prepareStatus = ""
 
     var mode: SolveMode {
-        get { SolveMode(rawValue: modeRaw) ?? .birlikte }
+        get {
+            let m = SolveMode(rawValue: modeRaw) ?? .birlikte
+            return (m != .tekil && availableProviders.count < 2) ? .tekil : m
+        }
         set { modeRaw = newValue.rawValue; objectWillChange.send() }
     }
     var notebookTitle: String { "D\(donem) M\(modul)" }
@@ -47,6 +50,12 @@ final class AppState: ObservableObject {
         guard let m = models(for: provider).first(where: { $0.id == model }) else { return provider == "gemini" ? [] : Self.efforts }
         return Self.efforts.filter { m.efforts.contains($0) }
     }
+    /// Ölçülen yavaş modeller için uyarı (aynı soruda ilk yazı / toplam)
+    static func slowNote(provider: String, model: String) -> String? {
+        if provider == "gemini" && model.hasPrefix("gemini-pro-orchestrator") { return "Yavaş: ilk yazı ~1 dk, toplam ~1,5 dk" }
+        return nil
+    }
+
     /// Giriş yapılmış model sağlayıcıları
     var availableProviders: [String] {
         Self.providers.filter { (connections[Service(rawValue: $0)!] ?? .unknown).present }
@@ -152,7 +161,6 @@ final class AppState: ObservableObject {
     @Published var solutionMarkdown: String = ""
     @Published var solutionStatus: String = ""
     @Published var solving = false
-    private var solveToken = UUID()
 
     // MARK: Ders / özet
     @Published var lesson: LessonInfo?
@@ -461,6 +469,12 @@ final class AppState: ObservableObject {
 
     private func cacheURL(_ key: String) -> URL { Self.cacheDir.appendingPathComponent(key + ".json") }
 
+    /// Süren çözümler (soru anahtarına göre): ekranda olmasa da arka planda akar ve kaydedilir
+    struct InFlight { var md = ""; var status = "Başlıyor…"; var lesson = "", teacher = "", noteFile = "", noteID = "" }
+    @Published var inflight: [String: InFlight] = [:]
+    /// Sonraki soruyu arka planda önceden çöz (tıklayınca anında açılır)
+    @AppStorage("prefetchNext") var prefetchNext: Bool = true
+
     func select(_ q: Question, in exam: ExamFile, reSolve: Bool = false) {
         selectedQuestion = q.index
         selectedLabel = q.label
@@ -470,28 +484,52 @@ final class AppState: ObservableObject {
         chat = []
         chatting = false
 
-        // Önceki çözüm arka planda bitip kaydedilir ama ekranı artık güncellemez
-        solveToken = UUID()
-        let token = solveToken
+        if !reSolve, showCached(key) { prefetch(after: q, in: exam); return }
 
-        if !reSolve, let data = try? Data(contentsOf: cacheURL(key)),
-           let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            solutionMarkdown = saved["markdown"] as? String ?? ""
-            solutionStatus = "Kayıtlı çözüm · \(saved["mode"] as? String ?? "")"
-            solving = false
-            if let l = saved["lesson"] as? String, !l.isEmpty {
-                setLesson(l, teacher: saved["teacher"] as? String ?? "", noteFile: saved["note_file"] as? String,
-                          noteID: saved["note_id"] as? String)
-            }
-            if let c = saved["chat"] as? [[String: String]] {
-                chat = c.compactMap { d in d["role"].map { ChatMessage(role: $0, text: d["text"] ?? "") } }
-            }
+        if !reSolve, let f = inflight[key] {
+            // Arka planda zaten çözülüyor (ör. önceden çözme): kaldığı yerden izle
+            solutionMarkdown = f.md
+            solutionStatus = f.status
+            solving = true
+            if !f.lesson.isEmpty { setLesson(f.lesson, teacher: f.teacher, noteFile: f.noteFile, noteID: f.noteID) }
             return
         }
-
         solutionMarkdown = ""
         solutionStatus = "Başlıyor…"
         solving = true
+        startSolve(q, in: exam, key: key)
+    }
+
+    /// Kayıtlı çözümü ekrana getirir
+    @discardableResult
+    private func showCached(_ key: String) -> Bool {
+        guard let data = try? Data(contentsOf: cacheURL(key)),
+              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        solutionMarkdown = saved["markdown"] as? String ?? ""
+        solutionStatus = "Kayıtlı çözüm · \(saved["mode"] as? String ?? "")"
+        solving = false
+        if let l = saved["lesson"] as? String, !l.isEmpty {
+            setLesson(l, teacher: saved["teacher"] as? String ?? "", noteFile: saved["note_file"] as? String,
+                      noteID: saved["note_id"] as? String)
+        }
+        if let c = saved["chat"] as? [[String: String]] {
+            chat = c.compactMap { d in d["role"].map { ChatMessage(role: $0, text: d["text"] ?? "") } }
+        }
+        return true
+    }
+
+    /// Sıradaki soruyu (kaydı yoksa ve çözülmüyorsa) arka planda çözer
+    private func prefetch(after q: Question, in exam: ExamFile) {
+        guard prefetchNext, let tab = tabs.first(where: { $0.kind == .exam(exam) })?.id ?? activeTabID,
+              let qs = questionsByTab[tab], let i = qs.firstIndex(where: { $0.index == q.index }), i + 1 < qs.count
+        else { return }
+        let next = qs[i + 1]
+        let key = "\(exam.id)_\(next.index)"
+        guard inflight[key] == nil, !FileManager.default.fileExists(atPath: cacheURL(key).path) else { return }
+        startSolve(next, in: exam, key: key)
+    }
+
+    private func startSolve(_ q: Question, in exam: ExamFile, key: String) {
         var req: [String: Any] = sourcePayload
         req["note_id"] = nil   // yeni soruda dersi baştan bul
         req.merge(["question": q.text, "mode": mode.rawValue, "label": q.label, "exam": exam.name,
@@ -501,39 +539,46 @@ final class AppState: ObservableObject {
         let modeTitle = mode.title + " · " + parts.map { p in
             AppState.providerTitle(p["provider"] as? String ?? "") + ((p["effort"] as? String).map { " \($0)" } ?? "")
         }.joined(separator: " + ")
-        var md = "", lessonName = "", teacher = "", noteFile = "", noteID = ""
-        let examID = exam.id, qIndex = q.index
+        inflight[key] = InFlight()
+        var failed = false
 
         Backend.run(["solve"], input: req, onEvent: { [weak self] e in
-            guard let self else { return }
-            let live = self.solveToken == token
+            guard let self, var f = self.inflight[key] else { return }
+            let live = self.currentKey == key
             switch e["type"] as? String {
-            case "status": if live { self.solutionStatus = e["text"] as? String ?? "" }
+            case "status": f.status = e["text"] as? String ?? ""
             case "lesson":
-                lessonName = e["lesson"] as? String ?? ""; teacher = e["teacher"] as? String ?? ""
-                noteFile = e["note_file"] as? String ?? ""
-                noteID = e["note_id"] as? String ?? ""
-                if live { self.setLesson(lessonName, teacher: teacher, noteFile: noteFile, noteID: noteID) }
-            case "reset": md = ""; if live { self.solutionMarkdown = "" }
-            case "delta":
-                md += e["text"] as? String ?? ""
-                if live { self.solutionMarkdown = md }
-            case "error":
-                if live { self.solutionStatus = "Hata: \(e["text"] as? String ?? "")" }
+                f.lesson = e["lesson"] as? String ?? ""; f.teacher = e["teacher"] as? String ?? ""
+                f.noteFile = e["note_file"] as? String ?? ""; f.noteID = e["note_id"] as? String ?? ""
+                if live { self.setLesson(f.lesson, teacher: f.teacher, noteFile: f.noteFile, noteID: f.noteID) }
+            case "reset": f.md = ""
+            case "delta": f.md += e["text"] as? String ?? ""
+            case "error": f.status = "Hata: \(e["text"] as? String ?? "")"; failed = true
             case "done":
-                let saved: [String: Any] = ["markdown": md, "mode": modeTitle, "lesson": lessonName,
-                                            "teacher": teacher, "note_file": noteFile, "note_id": noteID,
+                let saved: [String: Any] = ["markdown": f.md, "mode": modeTitle, "lesson": f.lesson,
+                                            "teacher": f.teacher, "note_file": f.noteFile, "note_id": f.noteID,
                                             "label": q.label, "exam_id": exam.id, "exam_name": exam.name,
                                             "exam_year": exam.year, "q_index": q.index, "q_number": q.number,
                                             "donem": self.donem, "modul": self.modul,
                                             "date": Date().timeIntervalSince1970]
                 if let data = try? JSONSerialization.data(withJSONObject: saved) { try? data.write(to: self.cacheURL(key)) }
-                self.solvedNumbers[examID, default: []].insert(qIndex)
-                if live { self.solutionStatus = "Tamamlandı · \(modeTitle)" }
+                self.solvedNumbers[exam.id, default: []].insert(q.index)
+                f.status = "Tamamlandı · \(modeTitle)"
             default: break
             }
+            self.inflight[key] = f
+            if live {
+                self.solutionStatus = f.status
+                if e["type"] as? String == "delta" || e["type"] as? String == "reset" { self.solutionMarkdown = f.md }
+            }
         }, onExit: { [weak self] in
-            if self?.solveToken == token { self?.solving = false }
+            guard let self else { return }
+            self.inflight[key] = nil
+            if self.currentKey == key {
+                self.solving = false
+                // Ekrandaki soru bittiyse sıradakini önceden çöz
+                if !failed { self.prefetch(after: q, in: exam) }
+            }
         })
     }
 

@@ -117,7 +117,8 @@ struct ModeSection: View {
     @EnvironmentObject var state: AppState
     var body: some View {
         SidebarSection(title: "MOD", accessory: { EmptyView() }) {
-            ForEach(SolveMode.allCases) { m in
+            // Birden fazla modele giriş yapılmamışsa yalnızca Tekil
+            ForEach(SolveMode.allCases.filter { $0 == .tekil || state.availableProviders.count > 1 }) { m in
                 Button { state.mode = m } label: {
                     HStack(alignment: .top, spacing: 7) {
                         Image(systemName: state.mode == m ? "largecircle.fill.circle" : "circle")
@@ -151,6 +152,9 @@ struct ModelEffortPicker: View {
         VStack(alignment: .leading, spacing: 4) {
             Picker("Model", selection: $model) {
                 ForEach(state.models(for: provider), id: \.id) { Text($0.title).tag($0.id) }
+            }
+            if let slow = AppState.slowNote(provider: provider, model: model) {
+                Label(slow, systemImage: "tortoise").font(.caption2).foregroundStyle(.orange)
             }
             let effs = state.efforts(provider: provider, model: model)
             if effs.isEmpty {
@@ -367,6 +371,13 @@ struct AccountsSettings: View {
                 }
             }
             Divider()
+            Toggle(isOn: $state.prefetchNext) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Sonraki soruyu önceden çöz")
+                    Text("Bir çözümü okurken sıradaki soru arka planda çözülür; tıklayınca anında açılır. Model kullanımını biraz artırır.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Toggle(isOn: $state.useNotebookLM) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Çözümde NotebookLM'i kullan")
