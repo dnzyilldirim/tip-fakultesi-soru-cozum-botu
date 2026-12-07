@@ -46,13 +46,13 @@ uv tool install notebooklm-mcp-server
 
 ### Kolay kurulum (önerilen)
 
-Terminal'e şunu yapıştır:
+[Sürümler](https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/releases/latest) sayfasından **Kurulum.command** dosyasını indir ve çift tıkla. İlk açılışta macOS "geliştirici doğrulanamadı" derse dosyaya sağ tıklayıp **Aç**'ı seç. Ya da Terminal'e şunu yapıştır:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/main/install.sh | bash
 ```
 
-Script önce bilgisayarını kontrol eder ve neyin kurulu, neyin eksik olduğunu listeler. Eksikleri kurmadan önce **"otomatik kurulmasını istiyor musunuz?"** diye sorar:
+Script önce bilgisayarını kontrol eder ve neyin kurulu, neyin eksik olduğunu listeler. Eksikleri kurmadan önce **"otomatik kurulmasını istiyor musunuz?"** diye sorar; kurulum bitince uygulamayı kendisi açar:
 
 - **uv** ve **notebooklm-mcp-server:** uygulamanın Python arka ucu
 - **Claude Code:** Claude modelleri
@@ -116,6 +116,7 @@ tools/pdftext.swift     PDF metin çıkarıcı (arka uç için)
 tools/makelogo.swift    Logoyu çizen script
 build.sh                Derleme scripti
 install.sh              Bağımlılıkları kontrol edip kuran kurulum scripti
+Kurulum.command         Çift tıklanabilir kurulum (install.sh'yi çalıştırır)
 ```
 
 ## Sürüm

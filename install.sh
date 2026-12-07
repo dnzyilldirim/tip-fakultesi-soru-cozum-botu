@@ -112,4 +112,7 @@ fi
 echo
 echo "${g}${b}Kurulum tamam.${n}${x} Uygulamayı açın; giriş ekranındaki ${b}Giriş yap${n} butonlarıyla hesaplarınıza bağlanın,"
 echo "ardından Drive'dan kendi döneminizin toplu klasörünü seçin."
-[ -d "/Applications/$APP_NAME.app" ] && ask "Uygulama şimdi açılsın mı?" && open "/Applications/$APP_NAME.app"
+if [ -d "/Applications/$APP_NAME.app" ]; then
+  echo "Uygulama açılıyor…"
+  open "/Applications/$APP_NAME.app"
+fi
