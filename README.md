@@ -46,32 +46,49 @@ uv tool install notebooklm-mcp-server
 
 ## Kurulum
 
-### Adım adım
+### Yöntem 1 — Terminal'den tek satır (önerilen, izin sorunu çıkmaz)
 
-1. **İndir:** [Sürümler sayfasını](https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/releases/latest) aç ve **Kurulum.zip** dosyasını indir.
-2. **Zip'i aç:** İndirilenler klasöründe `Kurulum.zip` dosyasına çift tıkla. Yanında **Kurulum.command** dosyası belirir.
-3. **Kurulumu başlat:** `Kurulum.command` dosyasına **sağ tıkla → Aç**, çıkan uyarıda yine **Aç**'ı seç. macOS "geliştirici doğrulanamadı" der, çünkü dosya App Store'dan gelmiyor. Terminal penceresi açılır.
-4. **Onay ver:** Script neyin kurulu (✓), neyin eksik (○) olduğunu listeler ve **"otomatik kurulmasını istiyor musunuz?"** diye sorar. Enter'a bas (ya da `e` yaz). GPT için Codex'i de isteyip istemediğin ayrıca sorulur.
-5. **Antigravity'yi kur:** Gemini ve Google Drive için gerekir, otomatik kurulamaz. Script indirme sayfasını açar: Antigravity'yi kur, Google hesabınla giriş yap ve **Google Drive eklentisini** etkinleştir.
-6. **Uygulama açılır:** Kurulum bitince **Tıp Fakültesi Soru Çözüm Botu** kendiliğinden açılır. Terminal penceresini Enter'a basıp kapatabilirsin.
-7. **Giriş yap:** Giriş ekranında bağlı olmayan hesapların yanındaki **Giriş yap** düğmelerine bas.
-8. **Klasörü ve modülü seç:** Drive'a giriş yaptıktan sonra kendi döneminin **toplu klasörünü** seç, ardından modülü ve ders notlarının nereden okunacağını (yerel indirme / NotebookLM) belirle. **Başla**'ya bas.
+1. **Terminal'i aç:** `⌘ + Boşluk` ile Spotlight'ı aç, `Terminal` yaz, Enter'a bas.
+2. **Şu satırı yapıştır ve Enter'a bas:**
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/main/install.sh | bash
+   ```
+3. **Onay ver:** Script neyin kurulu (✓), neyin eksik (○) olduğunu listeler ve **"otomatik kurulmasını istiyor musunuz?"** diye sorar. Enter'a bas. GPT için Codex'i isteyip istemediğin ayrıca sorulur.
+4. **Antigravity'yi kur:** Gemini ve Google Drive için gerekir, otomatik kurulamaz. Script indirme sayfasını açar: Antigravity'yi kur, Google hesabınla giriş yap ve **Google Drive eklentisini** etkinleştir.
+5. **Uygulama açılır:** Kurulum bitince **Tıp Fakültesi Soru Çözüm Botu** kendiliğinden açılır.
+6. **Giriş yap:** Giriş ekranında bağlı olmayan hesapların yanındaki **Giriş yap** düğmelerine bas.
+7. **Klasörü ve modülü seç:** Drive'a giriş yaptıktan sonra kendi döneminin **toplu klasörünü** seç, ardından modülü ve ders notlarının nereden okunacağını (yerel indirme / NotebookLM) belirle. **Başla**'ya bas.
 
-Sonraki açılışlarda uygulamayı Launchpad'den ya da Uygulamalar klasöründen açman yeterli.
-
-**Terminal'den tek satırla kurmak istersen:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/main/install.sh | bash
-```
-
-Script şunları kurar:
+Kurulum scripti şunları kurar:
 
 - **uv** ve **notebooklm-mcp-server:** uygulamanın Python arka ucu
 - **Claude Code:** Claude modelleri
 - **Uygulama:** son sürüm GitHub'dan indirilip Uygulamalar klasörüne kopyalanır
 - **Codex CLI** (isteğe bağlı): GPT modelleri
 - **Antigravity** (Gemini ve Google Drive eklentisi): elle kurulur, script yol gösterir
+
+Sonraki açılışlarda uygulamayı Launchpad'den ya da Uygulamalar klasöründen açman yeterli.
+
+### Yöntem 2 — Dosyayı indirerek
+
+[Sürümler sayfasından](https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/releases/latest) **Kurulum.zip** dosyasını indir, çift tıklayıp aç ve çıkan **Kurulum.command** dosyasına çift tıkla. Sonrası Yöntem 1'deki 3–7. adımlarla aynı.
+
+Yalnızca uygulamayı istiyorsan **.dmg** dosyasını indirip uygulamayı Uygulamalar klasörüne sürükleyebilirsin. Bu durumda gerekli araçları (Claude Code, notebooklm-mcp-server vb.) kendin kurman gerekir.
+
+### "Açılamadı" uyarısı çıkarsa
+
+Uygulama Apple'ın ücretli geliştirici programıyla onaylanmadığı için macOS, internetten indirilen dosyalarda **"Apple, … kötü amaçlı yazılım içermediğini doğrulayamadı"** der ve pencerede "Aç" düğmesi göstermez. Yöntem 1'de bu uyarı hiç çıkmaz. Dosyayı indirerek kurduysan:
+
+1. Uyarıda **Bitti**'ye bas.
+2. **Sistem Ayarları → Gizlilik ve Güvenlik**'i aç ve en alta kaydır.
+3. *"… engellendi"* yazısının yanındaki **Yine de Aç** düğmesine bas, Mac parolanı gir.
+4. Dosyayı yeniden aç ve çıkan pencerede **Yine de Aç**'ı seç.
+
+Ya da Terminal'de şunu çalıştır:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Tıp Fakültesi Soru Çözüm Botu.app"
+```
 
 ### Kaynak koddan
 
