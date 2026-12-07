@@ -101,7 +101,7 @@ struct WelcomeView: View {
             Spacer(minLength: 0)
         }
         .padding(18)
-        .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 370)
+        .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 330)
         .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(.separator.opacity(0.6)))
     }
@@ -125,34 +125,31 @@ struct WelcomeView: View {
                 .opacity(appeared ? 1 : 0).offset(x: appeared ? 0 : -10)
                 .animation(.easeOut(duration: 0.45).delay(0.25 + Double(i) * 0.09), value: appeared)
                 .animation(.spring(duration: 0.4), value: c)
-                if s == .drive && c == .ok { driveFolderRow.padding(.leading, 28) }
+                if s == .drive && c == .ok && state.onboarded { driveFolderRow.padding(.leading, 28) }
             }
         }
     }
 
-    /// Drive'a giriş yapıldıktan sonra: her dönemin kendi toplu klasörü seçilir
+    /// Drive'a giriş yapıldıktan sonra: kullanıcının kendi döneminin toplu klasörü
     var driveFolderRow: some View {
-        let missing = (1...3).filter { state.driveRootName($0) == nil }
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(missing.isEmpty ? "Dönem klasörleri" : "Her dönemin toplu klasörünü seç")
-                .font(.caption.weight(.semibold)).foregroundStyle(missing.isEmpty ? Color.secondary : Self.pink)
-            ForEach(1...3, id: \.self) { d in
-                let name = state.driveRootName(d)
-                HStack(spacing: 6) {
-                    Image(systemName: name == nil ? "folder.badge.questionmark" : "folder.fill")
-                        .foregroundStyle(name == nil ? Self.pink : .blue.opacity(0.8)).frame(width: 16)
-                    Text("Dönem \(d)").font(.caption.weight(.medium)).frame(width: 52, alignment: .leading)
-                    Text(name ?? "seçilmedi").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Button(name == nil ? "Seç" : "Değiştir") { state.pickingRootFor = d }
-                        .controlSize(.mini)
-                        .buttonStyle(.borderedProminent).tint(name == nil ? Self.pink : .gray)
-                }
+        let d = state.donem
+        let name = state.driveRootName(d)
+        return HStack(spacing: 8) {
+            Image(systemName: name == nil ? "folder.badge.questionmark" : "folder.fill")
+                .foregroundStyle(name == nil ? Self.pink : .blue.opacity(0.8))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name ?? "Dönem \(d) toplu klasörünü seç").font(.caption.weight(.medium)).lineLimit(1)
+                Text(name == nil ? "Ders notları ve çıkmışlar buradan taranır" : "Dönem \(d) klasörü")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
+            Spacer()
+            Button(name == nil ? "Klasör seç" : "Değiştir") { state.pickingRootFor = d }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent).tint(name == nil ? Self.pink : .gray)
+                .disabled(state.connections[.drive] != .ok)
         }
         .padding(8)
-        .background((missing.isEmpty ? Color.gray : Self.pink).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .help("Uygulamaya ders notlarını ve çıkmışları nerede tarayacağını göster")
+        .background((name == nil ? Self.pink : Color.gray).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
@@ -179,6 +176,12 @@ struct WelcomeView: View {
             }
             Picker("Modül", selection: Binding(get: { state.modul }, set: { state.modul = $0; state.moduleChanged() })) {
                 ForEach(state.modules(for: state.donem), id: \.self) { Text("Modül \($0)").tag($0) }
+            }
+            if state.connections[.drive] == .ok {
+                driveFolderRow
+            } else {
+                Text("Drive'a giriş yapınca burada kendi döneminin klasörünü seçeceksin.")
+                    .font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
