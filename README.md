@@ -1,3 +1,5 @@
+<h1 align="center"><a href="https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/releases/latest">⬇️ İndirmek için tıklayınız</a></h1>
+
 # Tıp Fakültesi Soru Çözüm Botu
 
 > Bağımsız bir öğrenci projesidir; herhangi bir üniversite ya da fakülteyle resmî bir bağlantısı yoktur ve onlar tarafından onaylanmamıştır.
