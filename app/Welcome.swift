@@ -89,8 +89,8 @@ struct WelcomeView: View {
     var footer: some View {
         VStack(spacing: 5) {
             Text("Deniz Yıldırım'ın Hayratıdır")
-                .font(.system(size: 17, weight: .semibold, design: .serif))
-                .italic()
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.secondary)
             HStack(spacing: 3) {
                 Text("Hata ve öneriler için").foregroundStyle(.tertiary)
                 Link("denizzyilldirimm@gmail.com", destination: URL(string: "mailto:denizzyilldirimm@gmail.com")!)
