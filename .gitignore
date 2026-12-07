@@ -1,0 +1,16 @@
+# Derleme çıktıları
+build/
+dist/
+*.app
+*.dmg
+
+# Python
+__pycache__/
+*.pyc
+backend/vendor/state/
+
+# macOS
+.DS_Store
+
+# Kişisel notlar
+gemini-sohbet-ozeti.md
