@@ -101,7 +101,7 @@ struct WelcomeView: View {
             Spacer(minLength: 0)
         }
         .padding(18)
-        .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 330)
+        .frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 370)
         .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(.separator.opacity(0.6)))
     }
@@ -130,24 +130,29 @@ struct WelcomeView: View {
         }
     }
 
-    /// Drive'a giriş yapıldıktan sonra: dönemin toplu klasörü seçimi
+    /// Drive'a giriş yapıldıktan sonra: her dönemin kendi toplu klasörü seçilir
     var driveFolderRow: some View {
-        let name = state.driveRootName(state.donem)
-        return HStack(spacing: 8) {
-            Image(systemName: name == nil ? "folder.badge.questionmark" : "folder.fill")
-                .foregroundStyle(name == nil ? Self.pink : .blue.opacity(0.8))
-            VStack(alignment: .leading, spacing: 0) {
-                Text(name ?? "Dönem \(state.donem) toplu klasörünü seç").font(.caption.weight(.medium)).lineLimit(1)
-                Text(name == nil ? "Uygulamaya ders notlarını ve çıkmışları nerede tarayacağını göster"
-                                 : "Dönem \(state.donem) klasörü").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        let missing = (1...3).filter { state.driveRootName($0) == nil }
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(missing.isEmpty ? "Dönem klasörleri" : "Her dönemin toplu klasörünü seç")
+                .font(.caption.weight(.semibold)).foregroundStyle(missing.isEmpty ? Color.secondary : Self.pink)
+            ForEach(1...3, id: \.self) { d in
+                let name = state.driveRootName(d)
+                HStack(spacing: 6) {
+                    Image(systemName: name == nil ? "folder.badge.questionmark" : "folder.fill")
+                        .foregroundStyle(name == nil ? Self.pink : .blue.opacity(0.8)).frame(width: 16)
+                    Text("Dönem \(d)").font(.caption.weight(.medium)).frame(width: 52, alignment: .leading)
+                    Text(name ?? "seçilmedi").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Button(name == nil ? "Seç" : "Değiştir") { state.pickingRootFor = d }
+                        .controlSize(.mini)
+                        .buttonStyle(.borderedProminent).tint(name == nil ? Self.pink : .gray)
+                }
             }
-            Spacer()
-            Button(name == nil ? "Klasör seç" : "Değiştir") { state.pickingRootFor = state.donem }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent).tint(name == nil ? Self.pink : .gray)
         }
         .padding(8)
-        .background((name == nil ? Self.pink : Color.gray).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .background((missing.isEmpty ? Color.gray : Self.pink).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .help("Uygulamaya ders notlarını ve çıkmışları nerede tarayacağını göster")
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
