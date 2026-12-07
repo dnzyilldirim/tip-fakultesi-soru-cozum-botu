@@ -51,9 +51,8 @@ struct ModuleSection: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Ayarlar")
         }) {
             HStack(spacing: 6) {
-                Picker("", selection: Binding(get: { state.donem }, set: { state.donem = $0; state.moduleChanged() })) {
-                    ForEach(1...3, id: \.self) { Text("Dönem \($0)").tag($0) }
-                }.labelsHidden()
+                Text("Dönem \(state.donem)").font(.callout.weight(.medium))
+                    .help("Dönem, seçtiğin Drive klasöründen gelir; Ayarlar > Hesaplar'dan değiştirilir")
                 Picker("", selection: Binding(get: { state.modul }, set: { state.modul = $0; state.moduleChanged() })) {
                     ForEach(state.modules(for: state.donem), id: \.self) { Text("Modül \($0)").tag($0) }
                 }.labelsHidden()
@@ -350,7 +349,14 @@ struct AccountsSettings: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
-                Text("Drive dönem klasörleri").font(.body.weight(.medium))
+                HStack {
+                    Text("Dönem").font(.body.weight(.medium))
+                    Spacer()
+                    Picker("", selection: Binding(get: { state.donem }, set: { state.donem = $0; state.moduleChanged() })) {
+                        ForEach(1...3, id: \.self) { Text("Dönem \($0)").tag($0) }
+                    }.labelsHidden().frame(width: 120)
+                }
+                Text("Drive dönem klasörleri").font(.callout.weight(.medium)).padding(.top, 4)
                 ForEach(1...3, id: \.self) { d in
                     HStack {
                         Text("Dönem \(d)").frame(width: 70, alignment: .leading)

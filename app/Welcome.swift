@@ -130,20 +130,19 @@ struct WelcomeView: View {
         }
     }
 
-    /// Drive'a giriş yapıldıktan sonra: kullanıcının kendi döneminin toplu klasörü
+    /// Drive'a giriş yapıldıktan sonra: kendi döneminin toplu klasörü (dönem klasörden anlaşılır)
     var driveFolderRow: some View {
-        let d = state.donem
-        let name = state.driveRootName(d)
+        let name = state.driveRootName(state.donem)
         return HStack(spacing: 8) {
             Image(systemName: name == nil ? "folder.badge.questionmark" : "folder.fill")
                 .foregroundStyle(name == nil ? Self.pink : .blue.opacity(0.8))
             VStack(alignment: .leading, spacing: 0) {
-                Text(name ?? "Dönem \(d) toplu klasörünü seç").font(.caption.weight(.medium)).lineLimit(1)
-                Text(name == nil ? "Ders notları ve çıkmışlar buradan taranır" : "Dönem \(d) klasörü")
+                Text(name ?? "Dönem klasörünü seç").font(.caption.weight(.medium)).lineLimit(1)
+                Text(name == nil ? "Ders notları ve çıkmışlar buradan taranır" : "Dönem \(state.donem)")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Button(name == nil ? "Klasör seç" : "Değiştir") { state.pickingRootFor = d }
+            Button(name == nil ? "Klasör seç" : "Değiştir") { state.pickingRootFor = 0 }
                 .controlSize(.small)
                 .buttonStyle(.borderedProminent).tint(name == nil ? Self.pink : .gray)
                 .disabled(state.connections[.drive] != .ok)
@@ -169,19 +168,18 @@ struct WelcomeView: View {
 
     var moduleSetup: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Çalışacağın dönemi ve modülü seç. Sonra sol üstten istediğin zaman değiştirebilirsin.")
+            Text("Drive'dan kendi döneminin klasörünü seç, sonra çalışacağın modülü belirle. Modülü sol üstten istediğin zaman değiştirebilirsin.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Picker("Dönem", selection: Binding(get: { state.donem }, set: { state.donem = $0; state.moduleChanged() })) {
-                ForEach(1...3, id: \.self) { Text("Dönem \($0)").tag($0) }
-            }
-            Picker("Modül", selection: Binding(get: { state.modul }, set: { state.modul = $0; state.moduleChanged() })) {
-                ForEach(state.modules(for: state.donem), id: \.self) { Text("Modül \($0)").tag($0) }
-            }
             if state.connections[.drive] == .ok {
                 driveFolderRow
             } else {
-                Text("Drive'a giriş yapınca burada kendi döneminin klasörünü seçeceksin.")
+                Text("Önce Drive'a giriş yap; ardından burada dönem klasörünü seçeceksin.")
                     .font(.caption).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+            }
+            if state.driveRootName(state.donem) != nil || state.onboarded {
+                Picker("Modül", selection: Binding(get: { state.modul }, set: { state.modul = $0; state.moduleChanged() })) {
+                    ForEach(state.modules(for: state.donem), id: \.self) { Text("Modül \($0)").tag($0) }
+                }
             }
         }
     }
@@ -191,13 +189,9 @@ struct WelcomeView: View {
             HStack {
                 Label("D\(state.donem) M\(state.modul)", systemImage: "books.vertical").font(.callout.weight(.medium))
                 Spacer()
-                Menu("Değiştir") {
-                    ForEach(1...3, id: \.self) { d in
-                        Menu("Dönem \(d)") {
-                            ForEach(state.modules(for: d), id: \.self) { m in
-                                Button("Modül \(m)") { state.donem = d; state.modul = m; state.moduleChanged() }
-                            }
-                        }
+                Menu("Modül değiştir") {
+                    ForEach(state.modules(for: state.donem), id: \.self) { m in
+                        Button("Modül \(m)") { state.modul = m; state.moduleChanged() }
                     }
                 }
                 .menuStyle(.borderlessButton).fixedSize().foregroundStyle(Self.pink)

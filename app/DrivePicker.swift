@@ -3,7 +3,7 @@ import SwiftUI
 /// Drive klasör seçici: dönemin "toplu" klasörünü seçtirir (ör. "d3 2030 toplu")
 struct DriveFolderPicker: View {
     @EnvironmentObject var state: AppState
-    let donem: Int
+    let donem: Int        // 0 = dönemi klasör adından anla
     struct Folder: Identifiable, Hashable { let id: String; let name: String }
 
     @State private var path: [Folder] = []          // gezinme yolu (boş = öneriler/arama)
@@ -11,12 +11,14 @@ struct DriveFolderPicker: View {
     @State private var loading = false
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
+    @State private var askDonemFor: Folder?
+    var hint: String { donem == 0 ? "d1 2030 toplu" : "d\(donem) 2030 toplu" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Dönem \(donem) klasörünü seç").font(.title3.weight(.semibold))
-                Text("Drive'da dönemin bütün yıllarını içeren **toplu** klasörü seç (ör. \"d\(donem) 2030 toplu\"). İçinde \"d\(donem) 2029\", \"d\(donem) 2028\" gibi yıl klasörleri olmalı. Uygulama ders notlarını ve çıkmışları buradan tarar.")
+                Text(donem == 0 ? "Dönem klasörünü seç" : "Dönem \(donem) klasörünü seç").font(.title3.weight(.semibold))
+                Text("Drive'da kendi döneminin bütün yıllarını içeren **toplu** klasörü seç (ör. \"\(hint)\"). İçinde \"d1 2029\", \"d1 2028\" gibi yıl klasörleri olmalı. Dönemin klasör adından anlaşılır; ders notları ve çıkmışlar buradan taranır.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
@@ -36,7 +38,7 @@ struct DriveFolderPicker: View {
             if !path.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        Button("Öneriler") { path = []; search("d\(donem) toplu") }.buttonStyle(.link)
+                        Button("Öneriler") { path = []; search(defaultQuery) }.buttonStyle(.link)
                         ForEach(Array(path.enumerated()), id: \.offset) { i, f in
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                             Button(f.name) { path = Array(path.prefix(i + 1)); load(f) }.buttonStyle(.link).lineLimit(1)
@@ -68,7 +70,7 @@ struct DriveFolderPicker: View {
             .frame(minHeight: 260)
 
             HStack {
-                if let cur = state.driveRootName(donem) {
+                if donem != 0, let cur = state.driveRootName(donem) {
                     Label("Şu an: \(cur)", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
                 }
                 Spacer()
@@ -80,7 +82,12 @@ struct DriveFolderPicker: View {
         }
         .padding(20)
         .frame(width: 560, height: 520)
-        .onAppear { search("d\(donem) toplu") }
+        .onAppear { search(defaultQuery) }
+        .confirmationDialog("Bu klasör hangi döneme ait?", isPresented: Binding(get: { askDonemFor != nil }, set: { if !$0 { askDonemFor = nil } })) {
+            ForEach(1...3, id: \.self) { d in
+                Button("Dönem \(d)") { if let f = askDonemFor { apply(f, d) } }
+            }
+        } message: { Text("Klasör adından dönem anlaşılamadı.") }
     }
 
     func search(_ text: String) {
@@ -109,8 +116,26 @@ struct DriveFolderPicker: View {
         }, onExit: { loading = false })
     }
 
+    var defaultQuery: String { donem == 0 ? "toplu" : "d\(donem) toplu" }
+
+    /// "d3 2030 toplu", "Dönem 2 …", "D1-…" → dönem numarası
+    static func detectDonem(_ name: String) -> Int? {
+        let n = name.lowercased().replacingOccurrences(of: "ö", with: "o")
+        for pat in [#"\bd\s*0?([1-3])\b"#, #"donem\s*0?([1-3])\b"#, #"\b([1-3])\.\s*donem"#] {
+            if let r = n.range(of: pat, options: .regularExpression),
+               let d = Int(n[r].filter(\.isNumber).prefix(1)) { return d }
+        }
+        return nil
+    }
+
     func choose(_ f: Folder) {
-        state.setDriveRoot(donem, id: f.id, name: f.name)
+        if donem != 0 { apply(f, donem); return }
+        if let d = Self.detectDonem(f.name) { apply(f, d) } else { askDonemFor = f }
+    }
+
+    func apply(_ f: Folder, _ d: Int) {
+        if state.donem != d { state.donem = d; state.moduleChanged() }
+        state.setDriveRoot(d, id: f.id, name: f.name)
         dismiss()
     }
 }
