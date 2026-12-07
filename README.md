@@ -1,12 +1,12 @@
 # Tıp Fakültesi Soru Çözüm Botu
 
+> **Gayrıresmi bağımsız öğrenci projesidir.** Herhangi bir üniversite ya da fakülte ile resmî bir bağlantısı yoktur; onlar tarafından onaylanmamıştır.
+
 Tıp fakültesi preklinik dönemlerinin (Dönem 1–3) çıkmış sorularını, **kendi ders notlarına dayanarak** 5 aşamalı teknikle çözen bir macOS uygulaması.
 
 Çıkmış PDF'ini açıp soru numarasına tıklıyorsun. Uygulama konunun hangi derste anlatıldığını, dersin hocasını ve ders notundaki ilgili bölümü buluyor. Ardından seçtiğin yapay zekâ modelleriyle (Claude, Gemini, GPT) açıklamalı bir çözüm yazıyor.
 
 ![Giriş ekranı](docs/giris-ekrani.png)
-
-![Çözüm ekranı](docs/cozum-ekrani.png)
 
 ## Özellikler
 
@@ -107,12 +107,13 @@ app/                    SwiftUI arayüzü
   MarkdownView.swift    Markdown görüntüleme (WKWebView + marked.js)
   SplitView.swift       Sürüklenebilir bölmeler (NSSplitView)
   Backend.swift         Python arka ucuyla NDJSON iletişimi
-  Resources/            Logo, marked.js
+  Resources/            Logo (Asklepios asası), marked.js
 backend/
   cikmis_backend.py     Drive tarama, ders notu arama, model çağrıları, sohbet
   prompt5.txt           5 aşamalı çözüm şablonu
   vendor/               Drive ve NotebookLM yardımcıları
 tools/pdftext.swift     PDF metin çıkarıcı (arka uç için)
+tools/makelogo.swift    Logoyu çizen script
 build.sh                Derleme scripti
 install.sh              Bağımlılıkları kontrol edip kuran kurulum scripti
 ```
@@ -123,7 +124,7 @@ Güncel sürüm: **0.9.1**. Değişiklikler için [CHANGELOG.md](CHANGELOG.md) d
 
 ## Notlar
 
-- Fakülte logosu yalnızca tanıtım amacıyla kullanılmıştır; hakları sahibine aittir.
+- Uygulama simgesi tıbbın evrensel sembolü olan Asklepios asasıdır ve `tools/makelogo.swift` ile çizilmiştir.
 - Uygulama bir çalışma yardımcısıdır. Çözümleri her zaman ders notlarınla karşılaştır.
 
 ---

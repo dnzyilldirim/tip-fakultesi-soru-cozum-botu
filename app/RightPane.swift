@@ -178,17 +178,24 @@ struct QuestionStrip: View {
                     ForEach(visible) { q in
                         let selected = state.selectedQuestion == q.index
                         let solved = state.solvedNumbers[examID]?.contains(q.index) == true
+                        let working = state.inflight["\(examID)_\(q.index)"] != nil
                         Button { onSelect(q) } label: {
                             Text("\(q.number)")
                                 .font(.system(size: 13, weight: selected ? .bold : .medium).monospacedDigit())
                                 .minimumScaleFactor(0.6).lineLimit(1)
                                 .frame(width: 34, height: 26)
-                                .background(selected ? Color.accentColor : (solved ? Color.green.opacity(0.22) : Color.gray.opacity(0.12)),
-                                            in: RoundedRectangle(cornerRadius: 6))
+                                .background {
+                                    // Arka planda çözülüyor: zemin yavaşça "nefes alır"
+                                    if working && !selected { BreathingFill() }
+                                    else {
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .fill(selected ? Color.accentColor : (solved ? Color.green.opacity(0.22) : Color.gray.opacity(0.12)))
+                                    }
+                                }
                                 .foregroundStyle(selected ? .white : .primary)
                         }
                         .buttonStyle(.plain)
-                        .help(String(q.text.prefix(120)))
+                        .help(working && !selected ? "Arka planda çözülüyor…" : String(q.text.prefix(120)))
                     }
                 }
                 .padding(.vertical, 8)
@@ -270,5 +277,21 @@ struct RightPane: View {
     func highlightKey(_ q: Question) -> String {
         let firstLine = q.text.split(separator: "\n").first.map(String.init) ?? q.text
         return String(firstLine.prefix(40))
+    }
+}
+
+/// Arka planda çözülen soru: yumuşak nefes alan turuncu zemin + köşede yanıp sönen nokta
+struct BreathingFill: View {
+    @State private var on = false
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(Color.orange.opacity(on ? 0.34 : 0.12))
+            .overlay(alignment: .topTrailing) {
+                Circle().fill(Color.orange)
+                    .frame(width: 5, height: 5)
+                    .opacity(on ? 1 : 0.35)
+                    .padding(3)
+            }
+            .onAppear { withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { on = true } }
     }
 }

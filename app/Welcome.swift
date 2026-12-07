@@ -60,7 +60,7 @@ struct WelcomeView: View {
                     .frame(width: 128, height: 128)
                     .scaleEffect(pulse ? 1.12 : 0.96)
                     .opacity(pulse ? 0.2 : 0.9)
-                Image(nsImage: NSImage(named: "aulogo") ?? NSImage())
+                Image(nsImage: NSImage(named: "logo") ?? NSImage())
                     .resizable().interpolation(.high)
                     .frame(width: 112, height: 112)
                     .clipShape(Circle())
@@ -69,6 +69,11 @@ struct WelcomeView: View {
             .scaleEffect(appeared ? 1 : 0.85).opacity(appeared ? 1 : 0)
 
             VStack(spacing: 4) {
+                Text("GAYRIRESMİ").font(.system(size: 11, weight: .bold)).tracking(2.5)
+                    .foregroundStyle(Self.pink)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(Self.pink.opacity(0.12), in: Capsule())
+                    .padding(.bottom, 2)
                 Text("Tıp Fakültesi").font(.system(size: 30, weight: .bold, design: .rounded))
                 Text("Soru Çözüm Botu").font(.system(size: 20, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
                 Button { showHowTo = true } label: {
@@ -82,8 +87,10 @@ struct WelcomeView: View {
     }
 
     var footer: some View {
-        VStack(spacing: 3) {
-            Text("Deniz Yıldırım'ın Hayratıdır").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+        VStack(spacing: 5) {
+            Text("Deniz Yıldırım'ın Hayratıdır")
+                .font(.system(size: 17, weight: .semibold, design: .serif))
+                .italic()
             HStack(spacing: 3) {
                 Text("Hata ve öneriler için").foregroundStyle(.tertiary)
                 Link("denizzyilldirimm@gmail.com", destination: URL(string: "mailto:denizzyilldirimm@gmail.com")!)
