@@ -46,21 +46,32 @@ uv tool install notebooklm-mcp-server
 
 ## Kurulum
 
-### Kolay kurulum (önerilen)
+### Adım adım
 
-[Sürümler](https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/releases/latest) sayfasından **Kurulum.command** dosyasını indir ve çift tıkla. İlk açılışta macOS "geliştirici doğrulanamadı" derse dosyaya sağ tıklayıp **Aç**'ı seç. Ya da Terminal'e şunu yapıştır:
+1. **İndir:** [Sürümler sayfasını](https://github.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/releases/latest) aç ve **Kurulum.zip** dosyasını indir.
+2. **Zip'i aç:** İndirilenler klasöründe `Kurulum.zip` dosyasına çift tıkla. Yanında **Kurulum.command** dosyası belirir.
+3. **Kurulumu başlat:** `Kurulum.command` dosyasına **sağ tıkla → Aç**, çıkan uyarıda yine **Aç**'ı seç. macOS "geliştirici doğrulanamadı" der, çünkü dosya App Store'dan gelmiyor. Terminal penceresi açılır.
+4. **Onay ver:** Script neyin kurulu (✓), neyin eksik (○) olduğunu listeler ve **"otomatik kurulmasını istiyor musunuz?"** diye sorar. Enter'a bas (ya da `e` yaz). GPT için Codex'i de isteyip istemediğin ayrıca sorulur.
+5. **Antigravity'yi kur:** Gemini ve Google Drive için gerekir, otomatik kurulamaz. Script indirme sayfasını açar: Antigravity'yi kur, Google hesabınla giriş yap ve **Google Drive eklentisini** etkinleştir.
+6. **Uygulama açılır:** Kurulum bitince **Tıp Fakültesi Soru Çözüm Botu** kendiliğinden açılır. Terminal penceresini Enter'a basıp kapatabilirsin.
+7. **Giriş yap:** Giriş ekranında bağlı olmayan hesapların yanındaki **Giriş yap** düğmelerine bas.
+8. **Klasörü ve modülü seç:** Drive'a giriş yaptıktan sonra kendi döneminin **toplu klasörünü** seç, ardından modülü ve ders notlarının nereden okunacağını (yerel indirme / NotebookLM) belirle. **Başla**'ya bas.
+
+Sonraki açılışlarda uygulamayı Launchpad'den ya da Uygulamalar klasöründen açman yeterli.
+
+**Terminal'den tek satırla kurmak istersen:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dnzyilldirim/tip-fakultesi-soru-cozum-botu/main/install.sh | bash
 ```
 
-Script önce bilgisayarını kontrol eder ve neyin kurulu, neyin eksik olduğunu listeler. Eksikleri kurmadan önce **"otomatik kurulmasını istiyor musunuz?"** diye sorar; kurulum bitince uygulamayı kendisi açar:
+Script şunları kurar:
 
 - **uv** ve **notebooklm-mcp-server:** uygulamanın Python arka ucu
 - **Claude Code:** Claude modelleri
 - **Uygulama:** son sürüm GitHub'dan indirilip Uygulamalar klasörüne kopyalanır
-- **Codex CLI** (isteğe bağlı, ayrıca sorulur): GPT modelleri
-- **Antigravity** (Gemini ve Google Drive eklentisi) otomatik kurulamaz; script indirme sayfasını açar ve adımları gösterir.
+- **Codex CLI** (isteğe bağlı): GPT modelleri
+- **Antigravity** (Gemini ve Google Drive eklentisi): elle kurulur, script yol gösterir
 
 ### Kaynak koddan
 
