@@ -854,13 +854,13 @@ SORULAR:
 
 
 def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tuple[str, str]]) -> dict[str, str]:
-    """items: (qid, metin) → {qid: note_id; modül dışıysa ""}. 20'şerli gruplar halinde."""
+    """items: (qid, metin) → {qid: note_id; modül dışıysa ""}. Token tasarrufu: 50'şerli grup, soru başına ~250 harf."""
     out: dict[str, str] = {}
     ltxt = "\n".join(f"{i + 1}. {name}" for i, (_, name) in enumerate(lessons))
-    for b in range(0, len(items), 20):
-        batch = items[b:b + 20]
+    for b in range(0, len(items), 50):
+        batch = items[b:b + 50]
         keys = {f"S{b + i + 1}": qid for i, (qid, _) in enumerate(batch)}
-        qtxt = "\n\n".join(f"{k}: {t[:500]}" for k, (_, t) in zip(keys, batch))
+        qtxt = "\n".join(f"{k}: {' '.join(t.split())[:250]}" for k, (_, t) in zip(keys, batch))
         try:
             ans = run_model(pt, CLASSIFY.format(lessons=ltxt, questions=qtxt))
         except Exception as e:  # noqa: BLE001
@@ -872,7 +872,7 @@ def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tu
                 out[keys[k]] = ""
             elif k in keys and 0 <= li < len(lessons):
                 out[keys[k]] = lessons[li][0]
-        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 20, len(items)), total=len(items))
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 50, len(items)), total=len(items))
     return out
 
 
@@ -905,10 +905,10 @@ def cmd_index(req: dict):
         qs = [r["id"] for r in DBM.rows(con, "SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem=? AND q.modul=? AND m.qid IS NULL", (donem, modul))]
     elif req.get("remap"):
         qs = [r["id"] for r in DBM.rows(con, "SELECT id FROM questions WHERE donem=? AND modul=?", (donem, modul))]
-    qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
+    qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name, text_hash FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
     texts = {k: r["text"] for k, r in qrows.items()}
 
-    ambiguous, results = [], {}
+    ambiguous, results, outside_idf = [], {}, set()
     for i, qid in enumerate(qs):
         sc = ci.score(texts[qid])
         ranked = ci.rank_notes(sc)
@@ -916,9 +916,12 @@ def cmd_index(req: dict):
         second = ranked[1][0] if len(ranked) > 1 else 0.0
         margin = best_s / second if second > 0 else (9.0 if best_s > 0 else 0.0)
         results[qid] = (sc, best_n, best_s, margin)
-        # Belirsiz: puan yok, fark az, kapsama düşük, bozuk metin ya da dönem sonu sınavı (başka modül sorusu olabilir)
+        # Token tasarrufu: yalnızca gerçekten belirsiz olanlar modele gider
         multi = bool(MULTI_MODULE.search(qrows[qid]["exam_name"] or ""))
-        if best_s <= 0 or margin < 1.25 or multi or DBM.broken(texts[qid]) or ci.coverage(texts[qid], max(sc)) < 0.2:
+        cov = ci.coverage(texts[qid], max(sc))
+        if multi and cov < 0.1 and not DBM.broken(texts[qid]):
+            outside_idf.add(qid)                      # dönem sonu sınavında notla neredeyse hiç örtüşmüyor: başka modül
+        elif best_s <= 0 or margin < 1.25 or DBM.broken(texts[qid]) or cov < 0.2 or (multi and (margin < 1.6 or cov < 0.3)):
             ambiguous.append(qid)
         if (i + 1) % 25 == 0 or i + 1 == len(qs):
             emit(type="index", stage="Sorular notlarla eşleniyor", done=i + 1, total=len(qs))
@@ -931,12 +934,31 @@ def cmd_index(req: dict):
     pt = (req.get("participants") or [None])[0]
     if ambiguous and pt and req.get("use_model", True):
         lessons = [(r["note_id"], r["lesson"]) for r in DBM.rows(con, "SELECT DISTINCT note_id, lesson FROM chunks WHERE donem=? AND modul=?", (donem, modul))]
-        by_model = classify_with_model(pt, lessons, [(q, texts[q]) for q in ambiguous])
+        # Aynı soru (toplu dosyalar, işaretli kopyalar) modele bir kez gider; daha önce sınıflanmışsa yeniden sorulmaz
+        prev = {r["text_hash"]: (r["note_id"] or "") for r in DBM.rows(con, """SELECT q.text_hash, m.note_id FROM mappings m JOIN questions q ON q.id = m.qid
+                 WHERE q.donem=? AND q.modul=? AND m.method IN ('model', 'disi')""", (donem, modul))}
+        rep_of: dict[str, str] = {}
+        ask = []
+        for q in ambiguous:
+            h = qrows[q]["text_hash"]
+            if h in prev:
+                by_model[q] = prev[h]
+            elif h in rep_of:
+                continue
+            else:
+                rep_of[h] = q
+                ask.append((q, texts[q]))
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=0, total=len(ask))
+        got = classify_with_model(pt, lessons, ask) if ask else {}
+        for q in ambiguous:
+            r = rep_of.get(qrows[q]["text_hash"])
+            if r in got:
+                by_model[q] = got[r]
 
     lessons_count: dict[str, int] = {}
     outside = 0
     for qid, (sc, best_n, best_s, margin) in results.items():
-        note = by_model.get(qid, best_n)
+        note = "" if qid in outside_idf else by_model.get(qid, best_n)
         if note == "":
             outside += 1
             con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,NULL,NULL,?,?,'disi',?)",
