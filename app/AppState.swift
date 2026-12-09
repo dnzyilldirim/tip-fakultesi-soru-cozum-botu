@@ -506,7 +506,7 @@ final class AppState: ObservableObject {
                 self.selectedYear = self.years.first
                 self.runDemoIfRequested()
                 self.prepareModule()
-                if self.indexStats().questions == 0 { self.indexModule() }
+                self.indexModule()   // yalnızca yeni sınavları / eşlenmemiş soruları işler; iş yoksa hemen döner
             } else if e["type"] as? String == "error" {
                 self.examsError = e["text"] as? String
             }
@@ -605,12 +605,20 @@ final class AppState: ObservableObject {
             .filter { force || !done0.contains($0.id) }
             .sorted { ($0.year == "Toplu" ? 1 : 0, $0.name) < ($1.year == "Toplu" ? 1 : 0, $1.name) }
         let live = { self.donem == d && self.modul == m }
+        let st = indexStats()
+        if list.isEmpty && st.mapped >= st.questions && !force { indexing = false; return }
         Task { @MainActor in
             var done = 0, failed: String?
-            if list.isEmpty {
-                // Yeni sınav yok: yalnızca eşlemeleri tazele
-                await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": [], "remap": true,
-                                                         "participants": self.taskPayload(.index)]) { _ in }
+            if st.mapped < st.questions || force {
+                // Yarıda kalmış eşlemeleri tamamla ("Yenile"de hepsini tazele)
+                self.indexStatus = "Eşlemeler tamamlanıyor…"
+                await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": [], "remap": force ? "all" : "missing",
+                                                         "participants": self.taskPayload(.index)]) { e in
+                    if live(), e["type"] as? String == "index" {
+                        self.indexStatus = "\(e["stage"] as? String ?? "") \(e["done"] as? Int ?? 0)/\(e["total"] as? Int ?? 0)"
+                    }
+                }
+                self.indexVersion += 1
             }
             for start in stride(from: 0, to: list.count, by: 4) {
                 let group = Array(list[start..<min(start + 4, list.count)])

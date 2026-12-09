@@ -101,9 +101,9 @@ struct IndexRow: View {
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 0)
             if !state.indexing {
-                Button(st.questions == 0 ? "İndeksle" : "Yenile") { state.indexModule(force: st.questions > 0 && NSEvent.modifierFlags.contains(.option)) }
+                Button(st.questions == 0 ? "İndeksle" : "Yenile") { state.indexModule(force: st.questions > 0) }
                     .controlSize(.mini).disabled(state.exams.isEmpty || state.connections[.drive] != .ok)
-                    .help("Modüldeki sınavları ayrıştırıp her soruyu ders notundaki ilgili paragrafa eşler. Yenile: yeni sınavları ekler, eşlemeleri tazeler (⌥ ile tıklanırsa hepsini yeniden ayrıştırır).")
+                    .help("Modüldeki sınavları ayrıştırıp her soruyu ders notundaki ilgili paragrafa eşler. Yenile: tüm sınavları yeniden ayrıştırıp eşlemeleri baştan kurar.")
             }
         }
     }

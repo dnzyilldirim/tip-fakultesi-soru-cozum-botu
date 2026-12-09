@@ -885,7 +885,9 @@ def cmd_index(req: dict):
                          q.get("section"), q.get("page"), q["text"], answer_from_expl(q.get("explanation", "")),
                          DBM.text_hash(q["text"]), now))
     con.commit()
-    if req.get("remap"):
+    if req.get("remap") == "missing":
+        qs = [r["id"] for r in DBM.rows(con, "SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem=? AND q.modul=? AND m.qid IS NULL", (donem, modul))]
+    elif req.get("remap"):
         qs = [r["id"] for r in DBM.rows(con, "SELECT id FROM questions WHERE donem=? AND modul=?", (donem, modul))]
     texts = {r["id"]: r["text"] for r in DBM.rows(con, f"SELECT id, text FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
 
