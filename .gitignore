@@ -14,3 +14,7 @@ backend/vendor/state/
 
 # Kişisel notlar
 gemini-sohbet-ozeti.md
+
+# Claude/Gemini çalışma dosyaları
+CLAUDE.md
+handoff/

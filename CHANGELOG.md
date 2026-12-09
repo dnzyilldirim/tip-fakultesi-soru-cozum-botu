@@ -1,5 +1,16 @@
 # Değişiklikler
 
+## Yayınlanmamış
+
+### Altyapı
+- Yerel veritabanı (SQLite): kayıtlı çözümler ve sohbetler veritabanına taşındı (eski dosyalar yedek olarak duruyor).
+- Görev bazlı model seçimi: Ayarlar > Görev modelleri. Varsayılan: çözüm/özet/sohbet Gemini 4 Neon low, indeksleme Gemini 4 Carbon low, anahtarla çelişen sorular Orchestrator. Claude varsayılan olarak kapalı.
+- Modül indeksleme: modüldeki sınavlar (2018 ve sonrası) ayrıştırılıp her soru ders notundaki ilgili paragrafa eşlenir; belirsiz olanlar ucuz modele sorulur. Sol menüde durum satırı.
+- Tüm sınavı önceden çözme: soru şeridinin üstündeki "Hepsi" düğmesi.
+
+### Düzeltilenler
+- Ayrıştırıcı: noktalamasız cevap anahtarı tabloları, "Soru 12:" biçimli çözümler, tek hücreye düşen tablo satırları, tekrar basılmış soru numaraları ve karma (kısmen taranmış) sayfalar.
+
 ## 0.9.2 — 2026-12-07
 
 ### Düzeltilenler

@@ -9,10 +9,10 @@ final class AppState: ObservableObject {
     @AppStorage("donem") var donem: Int = 3
     @AppStorage("modul") var modul: Int = 2
     @AppStorage("mode") var modeRaw: String = SolveMode.birlikte.rawValue
-    @AppStorage("tekilProvider") var tekilProvider: String = "claude"   // claude | gemini
+    @AppStorage("tekilProvider") var tekilProvider: String = "gemini"   // claude | gemini
     @AppStorage("tekilClaudeModel") var tekilClaudeModel: String = "opus"
-    @AppStorage("tekilGeminiModel") var tekilGeminiModel: String = "gemini-pro-orchestrator-neon"
-    @AppStorage("tekilEffort") var tekilEffort: String = "medium"
+    @AppStorage("tekilGeminiModel") var tekilGeminiModel: String = "gemini-4-neon"
+    @AppStorage("tekilEffort") var tekilEffort: String = "low"
     @AppStorage("tekilGptModel") var tekilGptModel: String = "default"
     @AppStorage("birlikteParts") private var birlikteRaw: String = ""
     @AppStorage("ekstraParts") private var ekstraRaw: String = ""
@@ -86,9 +86,9 @@ final class AppState: ObservableObject {
     static func defaultPart(_ p: String, _ mode: SolveMode) -> Participant {
         let hi = mode == .ekstra
         switch p {
-        case "claude": return Participant(provider: p, model: "opus", effort: hi ? "high" : "low", enabled: true)
+        case "claude": return Participant(provider: p, model: "opus", effort: hi ? "high" : "low", enabled: false)
         case "gpt": return Participant(provider: p, model: "default", effort: hi ? "high" : "medium", enabled: false)
-        default: return Participant(provider: p, model: "gemini-pro-orchestrator-neon", effort: "medium", enabled: true)
+        default: return Participant(provider: p, model: hi ? "gemini-pro-orchestrator-neon" : "gemini-4-neon", effort: hi ? "medium" : "low", enabled: true)
         }
     }
     func setParts(_ list: [Participant], for mode: SolveMode) {
@@ -128,8 +128,76 @@ final class AppState: ObservableObject {
         return d
     }
     @Published var geminiModels: [GeminiModel] = [
+        GeminiModel(id: "gemini-4-neon", title: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"]),
+        GeminiModel(id: "gemini-4-carbon", title: "Gemini 4 Carbon", efforts: ["low", "medium", "high"]),
         GeminiModel(id: "gemini-pro-orchestrator-neon", title: "Orchestrator (Neon)", efforts: [])
     ]
+
+    // MARK: Görev bazlı model seçimi (Ayarlar > Görev modelleri)
+    enum ModelTask: String, CaseIterable, Identifiable {
+        case summary, chat, index, conflict
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .summary: return "Ders özeti"
+            case .chat: return "Sohbet"
+            case .index: return "İndeksleme (belirsiz sorular)"
+            case .conflict: return "Anahtarla çelişen sorular"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .summary: return "Not panelindeki özet"
+            case .chat: return "Çözümün altındaki sorular"
+            case .index: return "Notla eşleşmesi belirsiz soruların dersini bulur; ucuz model yeterli"
+            case .conflict: return "Model cevabı cevap anahtarından farklıysa yeniden çözer"
+            }
+        }
+        var fallback: Participant {
+            switch self {
+            case .index: return Participant(provider: "gemini", model: "gemini-4-carbon", effort: "low", enabled: true)
+            case .conflict: return Participant(provider: "gemini", model: "gemini-pro-orchestrator-neon", effort: "medium", enabled: true)
+            default: return Participant(provider: "gemini", model: "gemini-4-neon", effort: "low", enabled: true)
+            }
+        }
+    }
+    @AppStorage("taskModels") private var taskRaw: String = ""
+
+    func taskModel(_ t: ModelTask) -> Participant {
+        let d = (try? JSONDecoder().decode([String: Participant].self, from: Data(taskRaw.utf8))) ?? [:]
+        return d[t.rawValue] ?? t.fallback
+    }
+    func setTaskModel(_ t: ModelTask, _ p: Participant) {
+        var d = (try? JSONDecoder().decode([String: Participant].self, from: Data(taskRaw.utf8))) ?? [:]
+        d[t.rawValue] = p
+        taskRaw = (try? JSONEncoder().encode(d)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        objectWillChange.send()
+    }
+    /// Görevin modeli backend biçiminde; sağlayıcıya giriş yoksa giriş yapılmış ilk sağlayıcının varsayılanı
+    func taskPayload(_ t: ModelTask) -> [[String: Any]] {
+        var p = taskModel(t)
+        let avail = availableProviders
+        if !avail.contains(p.provider), let first = avail.first {
+            p = first == "gemini" ? t.fallback : Self.defaultPart(first, .birlikte)
+        }
+        var d: [String: Any] = ["provider": p.provider, "model": p.model]
+        if !efforts(provider: p.provider, model: p.model).isEmpty { d["effort"] = p.effort }
+        return [d]
+    }
+
+    /// Bir kerelik: yeni varsayılan yönlendirme (çözüm Gemini 4 Neon low, Claude kapalı)
+    @AppStorage("routingV1") private var routingV1 = false
+    private func applyRoutingDefaults() {
+        guard !routingV1 else { return }
+        routingV1 = true
+        tekilProvider = "gemini"; tekilGeminiModel = "gemini-4-neon"; tekilEffort = "low"; birlikteMain = "gemini"
+        var list = parts(for: .birlikte)
+        for i in list.indices {
+            if list[i].provider == "claude" { list[i].enabled = false }
+            if list[i].provider == "gemini" { list[i].model = "gemini-4-neon"; list[i].effort = "low" }
+        }
+        setParts(list, for: .birlikte)
+    }
 
     // MARK: Modüller
     @Published var modulesByDonem: [Int: [Int]] = [:]
@@ -206,7 +274,7 @@ final class AppState: ObservableObject {
         return u
     }()
 
-    init() { loadSolvedIndex() }
+    init() { applyRoutingDefaults(); loadSolvedIndex() }
 
     // MARK: - Sekmeler
 
@@ -361,23 +429,12 @@ final class AppState: ObservableObject {
 
     /// Son çözülen sorular (önbellekteki kayıtlardan, en yeni önce)
     func recentSolved(limit: Int = 6) -> [RecentItem] {
-        let fm = FileManager.default
-        let files = ((try? fm.contentsOfDirectory(at: Self.cacheDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { $0.pathExtension == "json" }
-            .sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) >
-                      ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-        var out: [RecentItem] = []
-        for f in files {
-            guard out.count < limit, let d = try? Data(contentsOf: f),
-                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let label = j["label"] as? String, let eid = j["exam_id"] as? String,
-                  let qi = j["q_index"] as? Int else { continue }
-            out.append(RecentItem(id: f.lastPathComponent, label: label, examName: j["exam_name"] as? String ?? "",
-                                  examID: eid, examYear: j["exam_year"] as? String ?? "", lesson: j["lesson"] as? String ?? "",
-                                  qIndex: qi, donem: j["donem"] as? Int ?? donem, modul: j["modul"] as? Int ?? modul,
-                                  date: Date(timeIntervalSince1970: j["date"] as? Double ?? 0)))
+        DB.shared.query("SELECT * FROM solutions WHERE label IS NOT NULL AND exam_id IS NOT NULL AND q_index IS NOT NULL ORDER BY date DESC LIMIT ?", [limit]).map { j in
+            RecentItem(id: j["qid"] as? String ?? "", label: j["label"] as? String ?? "", examName: j["exam_name"] as? String ?? "",
+                       examID: j["exam_id"] as? String ?? "", examYear: j["exam_year"] as? String ?? "", lesson: j["lesson"] as? String ?? "",
+                       qIndex: j["q_index"] as? Int ?? 0, donem: j["donem"] as? Int ?? donem, modul: j["modul"] as? Int ?? modul,
+                       date: Date(timeIntervalSince1970: j["date"] as? Double ?? 0))
         }
-        return out
     }
 
     func openRecent(_ r: RecentItem) {
@@ -449,6 +506,7 @@ final class AppState: ObservableObject {
                 self.selectedYear = self.years.first
                 self.runDemoIfRequested()
                 self.prepareModule()
+                if self.indexStats().questions == 0 { self.indexModule() }
             } else if e["type"] as? String == "error" {
                 self.examsError = e["text"] as? String
             }
@@ -479,9 +537,127 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - Modül indeksleme (tüm sınavlar ayrıştırılır, sorular ders notu parçalarına eşlenir)
+    @Published var indexing = false
+    @Published var indexStatus = ""
+    /// İndeks değişince artar: ısı haritası / benzer sorular gibi görünümler yenilenir
+    @Published var indexVersion = 0
+
+    func indexStats() -> (questions: Int, mapped: Int, byModel: Int) {
+        let r = DB.shared.query("""
+            SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method = 'model' THEN 1 ELSE 0 END) AS bm
+            FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem = ? AND q.modul = ?
+            """, [donem, modul]).first ?? [:]
+        return (r["q"] as? Int ?? 0, r["m"] as? Int ?? 0, r["bm"] as? Int ?? 0)
+    }
+
+    /// Aynı sınavın "işaretli" kopyası varsa yalnızca birini al (soru sayıları şişmesin)
+    private func indexableExams() -> [ExamFile] {
+        func base(_ n: String) -> String {
+            n.lowercased().replacingOccurrences(of: "işaretli", with: "").replacingOccurrences(of: "isaretli", with: "")
+                .replacingOccurrences(of: ".pdf", with: "").trimmingCharacters(in: .whitespaces)
+        }
+        var seen = Set<String>(), out: [ExamFile] = []
+        for f in exams.sorted(by: { !$0.name.lowercased().contains("şaretli") && $1.name.lowercased().contains("şaretli") }) {
+            let k = f.year + "|" + base(f.name)
+            if seen.insert(k).inserted { out.append(f) }
+        }
+        return out
+    }
+
+    private func localExamPath(_ f: ExamFile) async -> String? {
+        let ext = (f.name as NSString).pathExtension.isEmpty ? "pdf" : (f.name as NSString).pathExtension.lowercased()
+        let path = DB.root.appendingPathComponent("files/\(f.id).\(ext)").path
+        if let sz = try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int, sz > 0 { return path }
+        return await withCheckedContinuation { cont in
+            var resumed = false
+            Backend.run(["download", f.id, f.name], onEvent: { e in
+                if !resumed, e["type"] as? String == "file", let p = e["path"] as? String { resumed = true; cont.resume(returning: p) }
+            }, onExit: { if !resumed { resumed = true; cont.resume(returning: nil) } })
+        }
+    }
+
+    /// En eski yıl: daha eski sınavlar / toplu dosyalardaki eski yıl bölümleri indekslenmez (kullanıcı isteği)
+    static let minYear = 2018
+    static func yearOf(_ s: String?) -> Int? {
+        guard let s else { return nil }
+        if let r = s.range(of: #"20\d{2}"#, options: .regularExpression) { return Int(s[r]) }
+        if let r = s.range(of: #"'\s?\d{2}\b"#, options: .regularExpression) { return Int("20" + s[r].filter(\.isNumber)) }
+        return nil
+    }
+
+    private func runBackend(_ args: [String], input: [String: Any], onEvent: @escaping ([String: Any]) -> Void) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            Backend.run(args, input: input, onEvent: onEvent, onExit: { cont.resume() })
+        }
+    }
+
+    /// force: daha önce ayrıştırılmış sınavları da yeniden ayrıştır ("Yenile")
+    func indexModule(force: Bool = false) {
+        guard !indexing, connections[.drive] == .ok, !exams.isEmpty else { return }
+        indexing = true
+        let d = donem, m = modul
+        let done0 = Set(DB.shared.query("SELECT DISTINCT exam_id FROM questions WHERE donem = ? AND modul = ?", [d, m])
+            .compactMap { $0["exam_id"] as? String })
+        // Eski yıllar dışarıda; küçük dosyalar önce, büyük toplu (çoğu taranmış) dosyalar en sonda
+        let list = indexableExams()
+            .filter { f in (Int(f.year) ?? 9999) >= Self.minYear && (Self.yearOf(f.name).map { $0 >= Self.minYear } ?? true) }
+            .filter { force || !done0.contains($0.id) }
+            .sorted { ($0.year == "Toplu" ? 1 : 0, $0.name) < ($1.year == "Toplu" ? 1 : 0, $1.name) }
+        let live = { self.donem == d && self.modul == m }
+        Task { @MainActor in
+            var done = 0, failed: String?
+            if list.isEmpty {
+                // Yeni sınav yok: yalnızca eşlemeleri tazele
+                await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": [], "remap": true,
+                                                         "participants": self.taskPayload(.index)]) { _ in }
+            }
+            for start in stride(from: 0, to: list.count, by: 4) {
+                let group = Array(list[start..<min(start + 4, list.count)])
+                if live() { self.indexStatus = "Sorular ayrıştırılıyor \(done)/\(list.count)" + (group.contains { $0.year == "Toplu" } ? " (toplu dosya, uzun sürebilir)" : "") }
+                let parsed: [(ExamFile, [Question])] = await withTaskGroup(of: (ExamFile, [Question]).self) { g in
+                    for f in group {
+                        g.addTask {
+                            guard let p = await self.localExamPath(f) else { return (f, []) }
+                            let qs = await Task.detached { QuestionParser.parse(url: URL(fileURLWithPath: p)) }.value
+                            return (f, qs)
+                        }
+                    }
+                    var out: [(ExamFile, [Question])] = []
+                    for await r in g { out.append(r) }
+                    return out
+                }
+                let payload: [[String: Any]] = parsed.compactMap { f, qs in
+                    let keep = qs.filter { q in Self.yearOf(q.section).map { $0 >= Self.minYear } ?? true }
+                    guard !keep.isEmpty else { return nil }
+                    return ["id": f.id, "name": f.name, "year": f.year, "questions": keep.map { q -> [String: Any] in
+                        ["index": q.index, "number": q.number, "section": q.section ?? NSNull(), "page": q.page,
+                         "text": q.text, "explanation": q.explanation ?? ""]
+                    }]
+                }
+                done += group.count
+                guard !payload.isEmpty else { continue }
+                let prefix = "\(done)/\(list.count) sınav · "
+                await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": payload,
+                                                         "participants": self.taskPayload(.index)]) { e in
+                    guard live() else { return }
+                    switch e["type"] as? String {
+                    case "index": self.indexStatus = prefix + "\(e["stage"] as? String ?? "") \(e["done"] as? Int ?? 0)/\(e["total"] as? Int ?? 0)"
+                    case "error": failed = e["text"] as? String
+                    default: break
+                    }
+                }
+                self.indexVersion += 1
+                if failed != nil { break }
+            }
+            self.indexing = false
+            self.indexStatus = failed.map { "İndeksleme hatası: \($0)" } ?? ""
+            self.indexVersion += 1
+        }
+    }
+
     // MARK: - Çözüm
 
-    private func cacheURL(_ key: String) -> URL { Self.cacheDir.appendingPathComponent(key + ".json") }
 
     /// Süren çözümler (soru anahtarına göre): ekranda olmasa da arka planda akar ve kaydedilir
     struct InFlight { var md = ""; var status = "Başlıyor…"; var lesson = "", teacher = "", noteFile = "", noteID = "" }
@@ -517,8 +693,7 @@ final class AppState: ObservableObject {
     /// Kayıtlı çözümü ekrana getirir
     @discardableResult
     private func showCached(_ key: String) -> Bool {
-        guard let data = try? Data(contentsOf: cacheURL(key)),
-              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        guard let saved = DB.shared.solution(key) else { return false }
         solutionMarkdown = saved["markdown"] as? String ?? ""
         solutionStatus = "Kayıtlı çözüm · \(saved["mode"] as? String ?? "")"
         solving = false
@@ -539,18 +714,57 @@ final class AppState: ObservableObject {
         else { return }
         let next = qs[i + 1]
         let key = "\(exam.id)_\(next.index)"
-        guard inflight[key] == nil, !FileManager.default.fileExists(atPath: cacheURL(key).path) else { return }
+        guard inflight[key] == nil, !DB.shared.hasSolution(key) else { return }
         startSolve(next, in: exam, key: key)
     }
 
-    private func startSolve(_ q: Question, in exam: ExamFile, key: String) {
+    // MARK: Tüm sınavı önceden çözme (arka plan kuyruğu, yalnızca ana model, aynı anda 2 soru)
+    @Published var batchExam: String?
+    @Published var batchTotal = 0
+    @Published var batchDone = 0
+    private var batchQueue: [(Question, ExamFile)] = []
+    private var batchActive = 0
+
+    func solveAll(_ exam: ExamFile) {
+        guard batchExam == nil, let tab = tabs.first(where: { $0.kind == .exam(exam) })?.id,
+              let qs = questionsByTab[tab] else { return }
+        let todo = qs.filter { q in let k = "\(exam.id)_\(q.index)"; return inflight[k] == nil && !DB.shared.hasSolution(k) }
+        guard !todo.isEmpty else { return }
+        batchQueue = todo.map { ($0, exam) }
+        batchExam = exam.id; batchTotal = todo.count; batchDone = 0
+        for _ in 0..<2 { pumpBatch() }
+    }
+
+    func stopBatch() {
+        batchQueue = []
+        if batchActive == 0 { batchExam = nil }
+    }
+
+    private func pumpBatch() {
+        guard !batchQueue.isEmpty else { if batchActive == 0 { batchExam = nil }; return }
+        let (q, ex) = batchQueue.removeFirst()
+        let key = "\(ex.id)_\(q.index)"
+        if inflight[key] != nil || DB.shared.hasSolution(key) { batchDone += 1; pumpBatch(); return }
+        batchActive += 1
+        let main = Array(participantsPayload().prefix(1))
+        startSolve(q, in: ex, key: key, partsOverride: main) { [weak self] in
+            guard let self else { return }
+            self.batchActive -= 1
+            self.batchDone += 1
+            self.pumpBatch()
+        }
+    }
+
+    private func startSolve(_ q: Question, in exam: ExamFile, key: String,
+                            partsOverride: [[String: Any]]? = nil, onFinish: (() -> Void)? = nil) {
         var req: [String: Any] = sourcePayload
         req["note_id"] = nil   // yeni soruda dersi baştan bul
-        req.merge(["question": q.text, "mode": mode.rawValue, "label": q.label, "exam": exam.name,
+        let solveMode: SolveMode = partsOverride != nil ? .tekil : mode
+        req.merge(["qid": key, "question": q.text, "mode": solveMode.rawValue, "label": q.label, "exam": exam.name,
                    "explanation": q.explanation ?? ""]) { $1 }
-        let parts = participantsPayload()
+        let parts = partsOverride ?? participantsPayload()
         req["participants"] = parts
-        let modeTitle = mode.title + " · " + parts.map { p in
+        let modeTitle = solveMode.title + " · " + parts.map { p in
             AppState.providerTitle(p["provider"] as? String ?? "") + ((p["effort"] as? String).map { " \($0)" } ?? "")
         }.joined(separator: " + ")
         inflight[key] = InFlight()
@@ -569,13 +783,13 @@ final class AppState: ObservableObject {
             case "delta": f.md += e["text"] as? String ?? ""
             case "error": f.status = "Hata: \(e["text"] as? String ?? "")"; failed = true
             case "done":
-                let saved: [String: Any] = ["markdown": f.md, "mode": modeTitle, "lesson": f.lesson,
+                let saved: [String: Any] = ["qid": key, "markdown": f.md, "mode": modeTitle, "lesson": f.lesson,
                                             "teacher": f.teacher, "note_file": f.noteFile, "note_id": f.noteID,
                                             "label": q.label, "exam_id": exam.id, "exam_name": exam.name,
                                             "exam_year": exam.year, "q_index": q.index, "q_number": q.number,
                                             "donem": self.donem, "modul": self.modul,
                                             "date": Date().timeIntervalSince1970]
-                if let data = try? JSONSerialization.data(withJSONObject: saved) { try? data.write(to: self.cacheURL(key)) }
+                DB.shared.saveSolution(saved)
                 self.solvedNumbers[exam.id, default: []].insert(q.index)
                 f.status = "Tamamlandı · \(modeTitle)"
             default: break
@@ -588,6 +802,7 @@ final class AppState: ObservableObject {
         }, onExit: { [weak self] in
             guard let self else { return }
             self.inflight[key] = nil
+            onFinish?()
             if self.currentKey == key {
                 self.solving = false
                 // Ekrandaki soru bittiyse sıradakini önceden çöz
@@ -597,10 +812,9 @@ final class AppState: ObservableObject {
     }
 
     private func loadSolvedIndex() {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: Self.cacheDir.path)) ?? []
-        for f in files where f.hasSuffix(".json") {
-            let base = String(f.dropLast(5))
-            guard let us = base.lastIndex(of: "_"), let idx = Int(base[base.index(after: us)...]) else { continue }
+        for r in DB.shared.query("SELECT qid FROM solutions") {
+            guard let base = r["qid"] as? String, let us = base.lastIndex(of: "_"),
+                  let idx = Int(base[base.index(after: us)...]) else { continue }
             solvedNumbers[String(base[..<us]), default: []].insert(idx)
         }
     }
@@ -631,7 +845,7 @@ final class AppState: ObservableObject {
         summaryLoading = true
         summaryMarkdown = ""
         var inp = sourcePayload
-        inp.merge(["lesson": l.lesson, "note_file": lessonNoteFile ?? "", "participants": participantsPayload()]) { $1 }
+        inp.merge(["lesson": l.lesson, "note_file": lessonNoteFile ?? "", "participants": taskPayload(.summary)]) { $1 }
         Backend.run(["summary"], input: inp,
                     onEvent: { [weak self] e in
             if e["type"] as? String == "summary" { self?.summaryMarkdown = e["markdown"] as? String ?? "" }
@@ -672,7 +886,7 @@ final class AppState: ObservableObject {
         chatScrollKey += 1
         var req = sourcePayload
         req.merge(["question": currentQuestionText, "solution": solutionMarkdown, "history": history,
-                   "message": msg, "participants": participantsPayload()]) { $1 }
+                   "message": msg, "participants": taskPayload(.chat)]) { $1 }
         Backend.run(["chat"], input: req, onEvent: { [weak self] e in
             guard let self, self.currentKey == key, let i = self.chat.indices.last else { return }
             switch e["type"] as? String {
@@ -690,11 +904,7 @@ final class AppState: ObservableObject {
     }
 
     private func saveChat(_ key: String) {
-        let url = cacheURL(key)
-        guard let data = try? Data(contentsOf: url),
-              var saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        saved["chat"] = chat.map { ["role": $0.role, "text": $0.text] }
-        if let d = try? JSONSerialization.data(withJSONObject: saved) { try? d.write(to: url) }
+        DB.shared.saveChat(key, chat.map { ["role": $0.role, "text": $0.text] })
     }
 
     // MARK: - Hesaplara giriş

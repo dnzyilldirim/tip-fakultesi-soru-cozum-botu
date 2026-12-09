@@ -1,0 +1,73 @@
+-- Tıp Fakültesi Soru Çözüm Botu yerel veritabanı (arka uç db.py ve uygulama DB.swift aynı şemayı kullanır)
+PRAGMA journal_mode=WAL;
+
+-- Ayrıştırılmış sorular. id = "<exam_id>_<q_index>" (çözüm önbelleğinin eski dosya adıyla aynı)
+CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    exam_id TEXT NOT NULL, exam_name TEXT, exam_year TEXT,
+    donem INTEGER, modul INTEGER,
+    q_index INTEGER, q_number INTEGER, label TEXT, section TEXT, page INTEGER,
+    text TEXT, answer_key TEXT,        -- answer_key: PDF'teki cevap anahtarı harfi (varsa)
+    text_hash TEXT,                    -- normalize metnin özeti: tekrar eden soruları bulmak için
+    updated REAL
+);
+CREATE INDEX IF NOT EXISTS q_mod ON questions(donem, modul);
+CREATE INDEX IF NOT EXISTS q_hash ON questions(text_hash);
+
+-- Model çözümleri (soru başına son çözüm)
+CREATE TABLE IF NOT EXISTS solutions (
+    qid TEXT PRIMARY KEY,
+    markdown TEXT, mode TEXT, answer TEXT,   -- answer: çözümden çıkarılan şık harfi
+    lesson TEXT, teacher TEXT, note_file TEXT, note_id TEXT,
+    label TEXT, exam_id TEXT, exam_name TEXT, exam_year TEXT, q_index INTEGER, q_number INTEGER,
+    donem INTEGER, modul INTEGER,
+    chat TEXT,                               -- JSON [{role,text}]
+    date REAL
+);
+CREATE INDEX IF NOT EXISTS s_date ON solutions(date);
+
+-- Öğrencinin kendi denemeleri (madde 11–14)
+CREATE TABLE IF NOT EXISTS attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    qid TEXT, choice TEXT, correct INTEGER, seconds REAL, error_type TEXT, date REAL
+);
+
+-- Ders notu parçaları (indeksleme)
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    donem INTEGER, modul INTEGER, note_id TEXT, note_name TEXT, lesson TEXT, teacher TEXT,
+    idx INTEGER, page INTEGER, text TEXT
+);
+CREATE INDEX IF NOT EXISTS c_note ON chunks(note_id, idx);
+CREATE INDEX IF NOT EXISTS c_mod ON chunks(donem, modul);
+
+-- Soru → ders notu parçası eşlemesi
+CREATE TABLE IF NOT EXISTS mappings (
+    qid TEXT PRIMARY KEY,
+    chunk_id INTEGER, note_id TEXT, lesson TEXT, teacher TEXT,
+    score REAL, margin REAL, method TEXT,    -- method: idf | model
+    date REAL
+);
+CREATE INDEX IF NOT EXISTS m_note ON mappings(note_id);
+
+-- Bilgi kartları (madde 20)
+CREATE TABLE IF NOT EXISTS cards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id TEXT, lesson TEXT, chunk_id INTEGER, kind TEXT, front TEXT, back TEXT,
+    box INTEGER DEFAULT 1, due REAL, date REAL
+);
+
+-- Çalışma planı (madde 25)
+CREATE TABLE IF NOT EXISTS plan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT, kind TEXT, ref TEXT, title TEXT, minutes INTEGER, done INTEGER DEFAULT 0
+);
+
+-- "Bu çözüm yanlış" geri bildirimleri (madde 10)
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    qid TEXT, reason TEXT, old_answer TEXT, date REAL
+);
+
+-- Anahtar-değer ayarlar / meta (sınav tarihi, şema sürümü vb.)
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);

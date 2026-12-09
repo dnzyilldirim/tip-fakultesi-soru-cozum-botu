@@ -159,6 +159,7 @@ struct QuestionStrip: View {
         VStack(spacing: 0) {
             Text("Soru No").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                 .padding(.top, 8).padding(.bottom, 5)
+            BatchButton(examID: examID).padding(.bottom, 5)
             if sections.count > 1 {
                 Menu {
                     ForEach(sections, id: \.self) { s in
@@ -278,6 +279,28 @@ struct RightPane: View {
     func highlightKey(_ q: Question) -> String {
         let firstLine = q.text.split(separator: "\n").first.map(String.init) ?? q.text
         return String(firstLine.prefix(40))
+    }
+}
+
+/// Tüm sınavı arka planda çöz / ilerleme ve durdur
+struct BatchButton: View {
+    @EnvironmentObject var state: AppState
+    let examID: String
+    var body: some View {
+        if state.batchExam == examID {
+            HStack(spacing: 3) {
+                Text("\(state.batchDone)/\(state.batchTotal)").font(.system(size: 10, weight: .medium).monospacedDigit())
+                Button { state.stopBatch() } label: { Image(systemName: "stop.fill").font(.system(size: 8)) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Kuyruğu durdur (süren çözümler tamamlanır)")
+            }
+        } else if case .exam(let f)? = state.activeTab?.kind, f.id == examID {
+            Button { state.solveAll(f) } label: {
+                Label("Hepsi", systemImage: "bolt.horizontal").font(.system(size: 10, weight: .medium))
+            }
+            .buttonStyle(.borderless).controlSize(.mini)
+            .disabled(state.batchExam != nil)
+            .help(state.batchExam != nil ? "Başka bir sınav çözülüyor" : "Bu sınavdaki çözülmemiş tüm soruları arka planda çöz (yalnızca ana model, aynı anda 2 soru)")
+        }
     }
 }
 

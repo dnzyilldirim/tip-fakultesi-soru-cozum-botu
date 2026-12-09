@@ -1,0 +1,49 @@
+# Yol haritası — hedef: uygulamayı sınav hazırlığında tek kaynak yapmak
+
+Durum: [ ] yapılacak · [~] devam ediyor · [x] bitti. Sıra kullanıcı tarafından değiştirilebilir; numaralar adres içindir.
+Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sırayla. Her grup bitince derle, kısa CHANGELOG maddesi ekle.
+
+## Altyapı
+- [x] 2 Yerel veritabanı (SQLite, arka uçta `sqlite3`) — tablolar: questions, solutions, attempts, chunks, mappings, cards, plan. Mevcut solutions/ önbelleği buraya taşınır. Uygulama veriye arka uç komutlarıyla erişir. (Not: kayıtlı çözüm okuma/yazma hız için DB.swift ile doğrudan; ağır sorgular arka uçta. JSON dosyaları yedek olarak kaldı.)
+- [x] 4 Görev bazlı model seçimi — task→model eşlemesi (indeksleme: Gemini 4 Carbon low, çözüm/özet/sohbet: Gemini 4 Neon low, çelişki: Orchestrator). Ayarlar'da "Görev modelleri" sekmesi. Claude varsayılan olarak kapalı.
+- [x] 1 Modül indeksleme — modüldeki tüm çıkmışları ayrıştır; her soruyu `drive_reference` ile (model yok) ders + not paragrafına eşle; sonuç veritabanına. Sınıflandırma belirsizse ucuz Gemini modeli.
+- [x] 3 Tüm sınavı önceden çözme — sınav başına "hepsini çöz" kuyruğu, arka planda.
+- [x] 5 Ayrıştırıcı testleri — örnek PDF metinleriyle (Gemini fixture hazırlar) otomatik test.
+
+## Doğruluk ve güven (Altyapı'dan hemen sonra — kullanıcı isteği)
+- [ ] 6 Cevap anahtarı karşılaştırması — parser'ın "Cevap: X"i ile model cevabı farklıysa ⚠️ + ikinci modelle yeniden çözüm.
+- [ ] 7 Güven etiketi — Notla doğrulandı / Notta yok / Anahtarla çelişiyor.
+- [ ] 8 Kaynak alıntısı — notun ilgili cümlesi + sayfa; tıklayınca PDF o sayfada. (İndeksteki eşlemeden.)
+- [ ] 9 Not tarihi farkı uyarısı — soru yılı ile not yılı (2029/2030) farklıysa.
+- [ ] 10 "Bu çözüm yanlış" düğmesi — geri bildirim kaydı + yeniden çözüm. (Veritabanına.)
+
+## Öncelikli (kullanıcı isteği) — 1'e bağlı
+- [ ] 18 Not ısı haritası — soru çıkmış paragraflar renkli, soru sayısıyla.
+- [ ] 15 Tekrar eden sorular — yıllar arası benzer soruları grupla.
+- [ ] 16 Benzer sorular — çözülen sorunun konusunun diğer yıllardaki soruları.
+
+## Planlama (öncelikli)
+- [ ] 17 Ağırlık tablosu (planlamanın girdisi olduğu için öne alındı) — ders/hoca başına yıllık ortalama soru sayısı, süren/biten konular.
+- [ ] 25 Çalışma planı — sınav tarihi + ders ağırlığı (+ ileride zayıf yerler 11/14) → günlük "oku / çöz / tekrar et" listesi.
+- [ ] 26 "Bugün" ana ekranı — açılışta günün planı.
+
+## Ders öğrenme
+- [ ] 19 Ders kartı — sabit şablon: hedefler, karşılaştırma tabloları, en çok çıkan 5 nokta, kısaltmalar.
+- [ ] 20 Notlardan bilgi kartı — boşluk doldurma, aralıklı tekrar, Anki dışa aktarım.
+- [ ] 22 "Beni sına" — açık uçlu soru + nota göre değerlendirme.
+- [ ] 23 Okurken sor — not paragrafı seç → açıklama yanda.
+- [ ] 24 Dersler arası bağlantılar — ortak kavramlar, ön koşul önerileri.
+
+## Yarın — Soru çalışması + deneme (bu gece yapılmayacak)
+- [ ] 11 Önce kendin çöz modu — şık seç, süre (isteğe bağlı), sonra çözüm.
+- [ ] 12 Hata türü — bilmiyordum / iki şık arasında / dikkatsizlik.
+- [ ] 13 Aralıklı tekrar — önce Leitner kutuları, sonra FSRS (sorular + bilgi kartları).
+- [ ] 14 İstatistik ekranı — ders/konu başarı yüzdesi, en zayıf konular.
+- [ ] 27 Deneme sınavı
+
+## En son aşama (bu gece yapılmayacak)
+- [ ] 21 Görsel kapatma kartları
+- [ ] 28 Sesli özet
+
+## Bağımlılıklar
+2 → 1, 20 · 4 → 1 · 1 → 8, 15, 16, 17, 18, 25 · 2 → 10 · 6 → 7 · (yarın) 11 → 12, 13, 14, 27 · 14 → 25'in ikinci sürümü

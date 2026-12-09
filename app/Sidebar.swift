@@ -64,6 +64,7 @@ struct ModuleSection: View {
                         .help("Bu modül için NotebookLM not defteri yok")
                 }
             }
+            IndexRow()
             if !state.prepareStatus.isEmpty {
                 HStack(spacing: 5) {
                     ProgressView().controlSize(.mini)
@@ -82,6 +83,28 @@ struct ModuleSection: View {
             Button("Şimdi değil", role: .cancel) {}
         } message: {
             Text("NotebookLM'de bu modül için not defteri yok. Drive'daki ders notları, slaytlar ve çıkmışlarla hemen hazırlamak ister misin?")
+        }
+    }
+}
+
+/// Modül indeksi: kaç soru notla eşlendi; yeniden indeksleme düğmesi
+struct IndexRow: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        let st = state.indexStats()
+        let _ = state.indexVersion
+        HStack(spacing: 5) {
+            if state.indexing { ProgressView().controlSize(.mini) }
+            Text(state.indexing ? state.indexStatus
+                 : !state.indexStatus.isEmpty ? state.indexStatus
+                 : st.questions == 0 ? "İndeks yok" : "İndeks: \(st.mapped)/\(st.questions) soru notla eşli")
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            Spacer(minLength: 0)
+            if !state.indexing {
+                Button(st.questions == 0 ? "İndeksle" : "Yenile") { state.indexModule(force: st.questions > 0 && NSEvent.modifierFlags.contains(.option)) }
+                    .controlSize(.mini).disabled(state.exams.isEmpty || state.connections[.drive] != .ok)
+                    .help("Modüldeki sınavları ayrıştırıp her soruyu ders notundaki ilgili paragrafa eşler. Yenile: yeni sınavları ekler, eşlemeleri tazeler (⌥ ile tıklanırsa hepsini yeniden ayrıştırır).")
+            }
         }
     }
 }
@@ -323,6 +346,7 @@ struct SettingsView: View {
         TabView {
             AppearanceSettings().tabItem { Label("Görünüm", systemImage: "textformat") }
             AccountsSettings().tabItem { Label("Hesaplar", systemImage: "person.crop.circle") }
+            TaskModelSettings().tabItem { Label("Görev modelleri", systemImage: "cpu") }
         }
     }
 }
@@ -395,6 +419,61 @@ struct AccountsSettings: View {
         }
         .padding(20)
         .frame(width: 520)
+    }
+}
+
+/// Her görev için ayrı model: indeksleme ucuz, çözüm/özet/sohbet hızlı, çelişki güçlü model
+struct TaskModelSettings: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Soru çözümü").font(.body.weight(.medium))
+                Text("Sol menüdeki MOD bölümünden seçilir (varsayılan: Gemini 4 Neon, low). Tüm sınavı çözerken yalnızca ana model kullanılır.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(AppState.ModelTask.allCases) { t in
+                Divider()
+                TaskRow(task: t)
+            }
+            Divider()
+            HStack {
+                Text("Claude varsayılan olarak kapalıdır; istersen bir göreve elle atayabilirsin.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Varsayılanlara dön") { for t in AppState.ModelTask.allCases { state.setTaskModel(t, t.fallback) } }
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+}
+
+struct TaskRow: View {
+    @EnvironmentObject var state: AppState
+    let task: AppState.ModelTask
+    var body: some View {
+        let p = state.taskModel(task)
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title).font(.body.weight(.medium))
+                Text(task.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(width: 190, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Sağlayıcı", selection: Binding(get: { p.provider }, set: { v in
+                    var n = v == "gemini" ? task.fallback : AppState.defaultPart(v, .birlikte)
+                    n.enabled = true
+                    state.setTaskModel(task, n)
+                })) {
+                    ForEach(AppState.providers, id: \.self) { Text(AppState.providerTitle($0)).tag($0) }
+                }
+                ModelEffortPicker(provider: p.provider,
+                                  model: Binding(get: { state.taskModel(task).model }, set: { v in var n = state.taskModel(task); n.model = v; state.setTaskModel(task, n) }),
+                                  effort: Binding(get: { state.taskModel(task).effort }, set: { v in var n = state.taskModel(task); n.effort = v; state.setTaskModel(task, n) }))
+                    .id(p.provider)
+            }
+            .controlSize(.small)
+        }
     }
 }
 

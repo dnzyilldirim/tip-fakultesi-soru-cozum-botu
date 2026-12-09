@@ -8,6 +8,11 @@ import Vision
 /// - Şıksız numaralı bloklar: şıklardan önce geliyorsa sorunun parçası, sonra geliyorsa açıklamalı cevaptır.
 enum QuestionParser {
     private static let qPattern = try! NSRegularExpression(pattern: #"^\s*(\d{1,3})\s*[\.\)\-]\s*(\S.*)?$"#)
+    /// "Soru 12: …" biçimli çözüm/soru başlangıcı → "12. …"
+    private static let soruPattern = try! NSRegularExpression(pattern: #"^\s*Soru\s+(\d{1,3})\s*[:\.\-]\s*(.*)$"#, options: [.caseInsensitive])
+    /// Noktalamasız cevap anahtarı satırı: "1 E 26 D 51 A"
+    private static let bareKeyLine = try! NSRegularExpression(pattern: #"^\s*(?:\d{1,3}\s*[\.\)\-]?\s+[A-Ea-e]\s*){2,}$"#)
+    private static let bareKeyPair = try! NSRegularExpression(pattern: #"(\d{1,3})\s*[\.\)\-]?\s+([A-Ea-e])(?=\s|$)"#)
     private static let optPattern = try! NSRegularExpression(pattern: #"(?:^|\s)[A-Ea-e]\s?[\)\.](?:\s|$)"#)
 
     struct Line { let text: String; let rect: CGRect }
@@ -19,8 +24,13 @@ enum QuestionParser {
             guard let t = s.string?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
             return Line(text: t, rect: s.bounds(for: page))
         }
-        // Metin katmanı yoksa (taranmış sayfa) yazı tanıma ile oku
-        if lines.reduce(0, { $0 + $1.text.count }) < 40 { lines = ocrLines(page) }
+        // Metin katmanı yoksa ya da çok azsa (taranmış / karma sayfa: yalnızca başlık metni) yazı tanıma ile oku
+        let chars = lines.reduce(0) { $0 + $1.text.count }
+        if chars < 40 { lines = ocrLines(page) }
+        else if chars < 250 {
+            let o = ocrLines(page)
+            if o.reduce(0, { $0 + $1.text.count }) > chars * 3 { lines = o }
+        }
         let mid = box.midX
         let left = lines.filter { $0.rect.maxX <= mid + 8 }
         let right = lines.filter { $0.rect.minX >= mid - 8 }
@@ -63,6 +73,7 @@ enum QuestionParser {
 
         // 1) Numaralı satırlarda blok aç
         var seqIndex = -1   // sıralı ilerleyen (+1…+3) son bloğun yeri
+        var bareKeys: [Int: String] = [:]   // noktalamasız tablo cevap anahtarı (tek setli PDF'lerde kullanılır)
         func addBlock(_ n: Int, _ pi: Int, _ ln: Line, _ rest: String) {
             // Yeni set başlangıcında (numara 1–2) yakın başlıktan yılı al; yoksa önceki seti sürdür
             let set = n <= 2 ? (yearLabel(recent) ?? blocks.last?.set) : blocks.last?.set
@@ -72,8 +83,21 @@ enum QuestionParser {
         }
         for pi in 0..<doc.pageCount {
             guard let page = doc.page(at: pi) else { continue }
-            for ln in orderedLines(page) {
-                let ns = ln.text as NSString
+            for var ln in orderedLines(page) {
+                var ns = ln.text as NSString
+                let full = NSRange(location: 0, length: ns.length)
+                if bareKeyLine.firstMatch(in: ln.text, range: full) != nil {
+                    for m in bareKeyPair.matches(in: ln.text, range: full) {
+                        if let n = Int(ns.substring(with: m.range(at: 1))), bareKeys[n] == nil {
+                            bareKeys[n] = ns.substring(with: m.range(at: 2)).uppercased()
+                        }
+                    }
+                    continue
+                }
+                if let m = soruPattern.firstMatch(in: ln.text, range: full) {
+                    ln = Line(text: ns.substring(with: m.range(at: 1)) + ". " + ns.substring(with: m.range(at: 2)), rect: ln.rect)
+                    ns = ln.text as NSString
+                }
                 guard let m = qPattern.firstMatch(in: ln.text, range: NSRange(location: 0, length: ns.length)),
                       let n = Int(ns.substring(with: m.range(at: 1))), n > 0 else {
                     if !blocks.isEmpty { blocks[blocks.count - 1].lines.append(ln.text) }
@@ -96,6 +120,8 @@ enum QuestionParser {
                     blocks.append(Block(num: n, page: pi, rect: ln.rect, lines: rest.isEmpty ? [] : [rest]))  // atlama (doğrulanmadı)
                 } else if n <= 2 && optionCount(last.lines) >= 2 {
                     addBlock(n, pi, ln, rest)                                   // yeni set / açıklamalar
+                } else if n == last.num && optionCount(last.lines) >= 2 && rest.count > 15 {
+                    addBlock(n, pi, ln, rest)                                   // aynı numara tekrar basılmış (ör. iki tane "8.")
                 } else {
                     blocks[blocks.count - 1].lines.append(ln.text)              // metin içi sayı / öncül
                 }
@@ -149,6 +175,12 @@ enum QuestionParser {
                                 explanations[lastQuestionRunStart * 1000 + n] = "Cevap: " + full.substring(with: m.range(at: 2)).uppercased()
                             }
                         }
+                    } else if pairs.count == 1 && full.length < 14 {
+                        // Tek hücreye düşmüş tablo satırı: "70. C"
+                        let m = pairs[0]
+                        if let n = Int(full.substring(with: m.range(at: 1))), explanations[lastQuestionRunStart * 1000 + n] == nil {
+                            explanations[lastQuestionRunStart * 1000 + n] = "Cevap: " + full.substring(with: m.range(at: 2)).uppercased()
+                        }
                     } else if explanations[lastQuestionRunStart * 1000 + b.num] == nil {
                         explanations[lastQuestionRunStart * 1000 + b.num] = body
                     }
@@ -168,8 +200,8 @@ enum QuestionParser {
                     questions.append(b)                       // sıradaki soru
                 } else if !lastHasOptions {
                     merge(b)                                  // önceki sorunun numaralı öncülü
-                } else if b.num > last.num && looksLikeQuestion(b) {
-                    questions.append(b)                       // numara atlamış soru
+                } else if b.num >= last.num && looksLikeQuestion(b) {
+                    questions.append(b)                       // numara atlamış / tekrar basılmış soru
                 } else {
                     merge(b)
                 }
@@ -207,11 +239,23 @@ enum QuestionParser {
             sectionOf = runStartOf.map { labelOfRun[$0] }
         }
 
+        let singleSet = setStarts <= 1
+        let inBody = try! NSRegularExpression(pattern: #"(?i)(?:do[ğg]ru\s+)?cevap\s*[:\-]?\s*\(?([A-E])\b"#)
         return questions.enumerated().map { i, q in
-            Question(index: i, number: q.num, section: sectionOf[i],
-                     text: q.lines.joined(separator: "\n"),
-                     page: q.page, rect: q.rect,
-                     explanation: explanations[runStartOf[i] * 1000 + q.num])
+            var ex = explanations[runStartOf[i] * 1000 + q.num]
+            if ex == nil, singleSet, let k = bareKeys[q.num] { ex = "Cevap: " + k }
+            // Açıklamalı cevapta harf metnin içindeyse ("90-CEVAP A", "Doğru cevap: C") başa "Cevap: X" ekle
+            if let e = ex, !e.hasPrefix("Cevap:") {
+                let ns = e as NSString
+                if let m = inBody.firstMatch(in: e, range: NSRange(location: 0, length: ns.length)) {
+                    ex = "Cevap: " + ns.substring(with: m.range(at: 1)).uppercased() + "\n" + e
+                } else if let k = singleSet ? bareKeys[q.num] : nil {
+                    ex = "Cevap: " + k + "\n" + e
+                }
+            }
+            return Question(index: i, number: q.num, section: sectionOf[i],
+                            text: q.lines.joined(separator: "\n"),
+                            page: q.page, rect: q.rect, explanation: ex)
         }
     }
 

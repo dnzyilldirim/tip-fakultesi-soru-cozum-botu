@@ -12,6 +12,8 @@ Komutlar:
   solve                         stdin: {"question","mode","notebook","label","exam"}
   summary                       stdin: {"notebook","lesson","note_file"}
   notefile                      stdin: {"name"}  ders notu dosyasını Drive'da bulup indirir
+  index                         stdin: {"donem","modul","exams":[{id,name,year,questions:[...]}],"participants"}
+                                Soruları ders notu parçalarına eşler, veritabanına yazar
 """
 from __future__ import annotations
 
@@ -34,6 +36,9 @@ PROFILE = Path.home()
 SYNC_DIR = Path(__file__).resolve().parent / "vendor"
 sys.path.insert(0, str(SYNC_DIR))
 import sync_module_to_notebooklm as S  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import db as DBM  # noqa: E402
 
 CACHE = HOME / "Library/Caches" / os.environ.get("CIKMIS_CACHE_NAME", "CikmisCozucu")
 FILES = CACHE / "files"
@@ -724,6 +729,215 @@ def cmd_prepare(donem: int, modul: int):
     emit(type="prepared", notes=len(notes), exams=len(exams))
 
 
+# ---------------------------------------------------------------------------
+# İndeksleme: soru → ders notu parçası (model kullanmadan idf; belirsizse ucuz model)
+# ---------------------------------------------------------------------------
+
+TEACHER_PAT = re.compile(r"((?:Prof\.?\s*Dr\.?|Doç\.?\s*Dr\.?|Dr\.?\s*Öğr\.?\s*Üyesi|Uzm\.?\s*Dr\.?)\s+[A-ZÇĞİÖŞÜ][^\n,;|]{2,40})")
+
+
+def lesson_name(note_name: str) -> str:
+    return re.sub(r"\.(pdf|pptx?|docx?)$", "", strip_copy(note_name), flags=re.I)
+
+
+def split_chunks(text: str) -> list[tuple[int, str]]:
+    """Notu ~900 harflik paragraf parçalarına böler; (sayfa (1 tabanlı, bilinmiyorsa 0), metin)."""
+    out = []
+    pages = text.split("\f") if "\f" in text else [text]
+    paged = "\f" in text
+    for pi, pt in enumerate(pages):
+        paras = [x.strip() for x in re.split(r"\n\s*\n", pt) if x.strip()]
+        buf = ""
+        for para in paras:
+            buf += para + "\n"
+            if len(buf) > 900:
+                out.append((pi + 1 if paged else 0, buf)); buf = ""
+        if buf:
+            out.append((pi + 1 if paged else 0, buf))
+    return out
+
+
+def build_chunks(con, donem: int, modul: int) -> int:
+    """Modülün ders notlarını parçalayıp chunks tablosuna yazar (not listesi değişmediyse dokunmaz)."""
+    notes = module_notes(donem, modul)
+    have = {r["note_id"] for r in DBM.rows(con, "SELECT DISTINCT note_id FROM chunks WHERE donem=? AND modul=?", (donem, modul))}
+    want = {n["id"] for n in notes}
+    if have == want and have:
+        return len(want)
+    emit(type="index", stage="Ders notları parçalanıyor", done=0, total=len(notes))
+
+    def load(n):
+        try:
+            t = note_text(n["id"], n["name"], n["mime"])
+            # Eski önbellekte sayfa ayırıcı yok: PDF yerelde varsa yeniden çıkar (sayfa numarası için)
+            pdf = FILES / f"{n['id']}.pdf"
+            if "\f" not in t and pdf.exists():
+                r = subprocess.run([str(PDFTEXT), str(pdf)], capture_output=True, text=True, timeout=300)
+                if "\f" in r.stdout:
+                    t = r.stdout
+                    (NOTES / f"{n['id']}.txt").write_text(t)
+            return n, t
+        except Exception as e:  # noqa: BLE001
+            log(f"not okunamadı {n['name']}: {e}")
+            return n, ""
+
+    con.execute("DELETE FROM chunks WHERE donem=? AND modul=?", (donem, modul))
+    with cf.ThreadPoolExecutor(6) as ex:
+        for i, (n, t) in enumerate(ex.map(load, notes)):
+            tm = TEACHER_PAT.search(t[:5000])
+            teacher = tm.group(1).strip() if tm else ""
+            con.executemany(
+                "INSERT INTO chunks (donem, modul, note_id, note_name, lesson, teacher, idx, page, text) VALUES (?,?,?,?,?,?,?,?,?)",
+                [(donem, modul, n["id"], n["name"], lesson_name(n["name"]), teacher, k, pg, c)
+                 for k, (pg, c) in enumerate(split_chunks(t))])
+            emit(type="index", stage="Ders notları parçalanıyor", done=i + 1, total=len(notes))
+    con.commit()
+    return len(notes)
+
+
+class ChunkIndex:
+    """Modülün parçaları üzerinde idf ağırlıklı örtüşme puanı."""
+
+    def __init__(self, con, donem: int, modul: int):
+        import math
+        self.rows = DBM.rows(con, "SELECT id, note_id, lesson, teacher, page, text FROM chunks WHERE donem=? AND modul=? ORDER BY note_id, idx",
+                             (donem, modul))
+        self.toks = [set(toks(r["text"])) for r in self.rows]
+        df: dict[str, int] = {}
+        for ts in self.toks:
+            for w in ts:
+                df[w] = df.get(w, 0) + 1
+        n = max(1, len(self.rows))
+        self.idf = {w: math.log(n / c) for w, c in df.items()}
+
+    def score(self, query: str) -> list[float]:
+        qt = set(toks(query))
+        return [sum(self.idf[w] for w in qt & ts) for ts in self.toks]
+
+    def rank_notes(self, scores: list[float]) -> list[tuple[float, str]]:
+        per: dict[str, list[float]] = {}
+        for r, sc in zip(self.rows, scores):
+            per.setdefault(r["note_id"], []).append(sc)
+        return sorted(((sum(sorted(v, reverse=True)[:3]), k) for k, v in per.items()), reverse=True)
+
+    def best_chunk(self, scores: list[float], note_id: str) -> dict | None:
+        cand = [(sc, i) for i, (r, sc) in enumerate(zip(self.rows, scores)) if r["note_id"] == note_id]
+        if not cand:
+            return None
+        return self.rows[max(cand)[1]]
+
+
+CLASSIFY = """Aşağıda bir tıp fakültesi modülünün DERS LİSTESİ ve bu modülün sınav soruları var. Her sorunun hangi derse ait olduğunu belirle.
+Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
+<soru kimliği>: <ders numarası>
+Emin değilsen en olası dersi seç.
+
+DERS LİSTESİ:
+{lessons}
+
+SORULAR:
+{questions}"""
+
+
+def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tuple[str, str]]) -> dict[str, str]:
+    """items: (qid, metin) → {qid: note_id}. 20'şerli gruplar halinde."""
+    out: dict[str, str] = {}
+    ltxt = "\n".join(f"{i + 1}. {name}" for i, (_, name) in enumerate(lessons))
+    for b in range(0, len(items), 20):
+        batch = items[b:b + 20]
+        keys = {f"S{b + i + 1}": qid for i, (qid, _) in enumerate(batch)}
+        qtxt = "\n\n".join(f"{k}: {t[:500]}" for k, (_, t) in zip(keys, batch))
+        try:
+            ans = run_model(pt, CLASSIFY.format(lessons=ltxt, questions=qtxt))
+        except Exception as e:  # noqa: BLE001
+            log(f"sınıflandırma başarısız: {e}")
+            continue
+        for m in re.finditer(r"(S\d+)\s*[:\-]\s*(\d+)", ans):
+            k, li = m.group(1), int(m.group(2)) - 1
+            if k in keys and 0 <= li < len(lessons):
+                out[keys[k]] = lessons[li][0]
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 20, len(items)), total=len(items))
+    return out
+
+
+def answer_from_expl(expl: str) -> str | None:
+    m = re.search(r"Cevap\s*:\s*([A-E])\b", expl or "")
+    return m.group(1) if m else None
+
+
+def cmd_index(req: dict):
+    donem, modul = int(req["donem"]), int(req["modul"])
+    con = DBM.connect(CACHE)
+    build_chunks(con, donem, modul)
+    ci = ChunkIndex(con, donem, modul)
+    if not ci.rows:
+        raise RuntimeError("Ders notu parçası yok (Drive'da bu modülün notu bulunamadı)")
+    now = time.time()
+    qs = []
+    for ex in req.get("exams", []):
+        for q in ex.get("questions", []):
+            qid = f"{ex['id']}_{q['index']}"
+            label = f"{q['section']} · Soru {q['number']}" if q.get("section") else f"Soru {q['number']}"
+            qs.append(qid)
+            con.execute("""INSERT OR REPLACE INTO questions (id, exam_id, exam_name, exam_year, donem, modul, q_index, q_number,
+                           label, section, page, text, answer_key, text_hash, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (qid, ex["id"], ex.get("name"), ex.get("year"), donem, modul, q["index"], q["number"], label,
+                         q.get("section"), q.get("page"), q["text"], answer_from_expl(q.get("explanation", "")),
+                         DBM.text_hash(q["text"]), now))
+    con.commit()
+    if req.get("remap"):
+        qs = [r["id"] for r in DBM.rows(con, "SELECT id FROM questions WHERE donem=? AND modul=?", (donem, modul))]
+    texts = {r["id"]: r["text"] for r in DBM.rows(con, f"SELECT id, text FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
+
+    ambiguous, results = [], {}
+    for i, qid in enumerate(qs):
+        sc = ci.score(texts[qid])
+        ranked = ci.rank_notes(sc)
+        best_s, best_n = ranked[0]
+        second = ranked[1][0] if len(ranked) > 1 else 0.0
+        margin = best_s / second if second > 0 else (9.0 if best_s > 0 else 0.0)
+        results[qid] = (sc, best_n, best_s, margin)
+        if best_s <= 0 or margin < 1.25:
+            ambiguous.append(qid)
+        if (i + 1) % 25 == 0 or i + 1 == len(qs):
+            emit(type="index", stage="Sorular notlarla eşleniyor", done=i + 1, total=len(qs))
+
+    if not qs:
+        emit(type="indexed", questions=0, ambiguous=0, by_model=0, lessons={})
+        emit(type="done")
+        return
+    by_model: dict[str, str] = {}
+    pt = (req.get("participants") or [None])[0]
+    if ambiguous and pt and req.get("use_model", True):
+        lessons = [(r["note_id"], r["lesson"]) for r in DBM.rows(con, "SELECT DISTINCT note_id, lesson FROM chunks WHERE donem=? AND modul=?", (donem, modul))]
+        by_model = classify_with_model(pt, lessons, [(q, texts[q]) for q in ambiguous])
+
+    lessons_count: dict[str, int] = {}
+    for qid, (sc, best_n, best_s, margin) in results.items():
+        note = by_model.get(qid, best_n)
+        ch = ci.best_chunk(sc, note)
+        if not ch:
+            continue
+        con.execute("INSERT OR REPLACE INTO mappings (qid, chunk_id, note_id, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (qid, ch["id"], note, ch["lesson"], ch["teacher"], best_s, margin, "model" if qid in by_model else "idf", now))
+        lessons_count[ch["lesson"]] = lessons_count.get(ch["lesson"], 0) + 1
+    con.commit()
+    emit(type="indexed", questions=len(qs), ambiguous=len(ambiguous), by_model=len(by_model), lessons=lessons_count)
+    emit(type="done")
+
+
+def mapping_for(qid: str | None) -> dict | None:
+    if not qid:
+        return None
+    try:
+        con = DBM.connect(CACHE)
+        r = DBM.rows(con, "SELECT m.*, c.page, c.text AS chunk_text FROM mappings m LEFT JOIN chunks c ON c.id = m.chunk_id WHERE m.qid=?", (qid,))
+        return r[0] if r else None
+    except Exception as e:  # noqa: BLE001
+        log(f"eşleme okunamadı: {e}")
+        return None
+
+
 def get_reference(req: dict, query_text: str, nlm_prompt: str) -> tuple[str, dict]:
     """Birincil kaynak: NotebookLM defteri; yoksa Drive'daki ders notu."""
     if req.get("source", "notebooklm") == "notebooklm":
@@ -732,7 +946,8 @@ def get_reference(req: dict, query_text: str, nlm_prompt: str) -> tuple[str, dic
         return parse_lesson((res or {}).get("answer", ""))
     if req.get("source") == "drive":
         emit(type="status", text="Drive'daki ders notunda aranıyor…")
-        return drive_reference(int(req["donem"]), int(req["modul"]), query_text, req.get("note_id"))
+        prefer = req.get("note_id") or (mapping_for(req.get("qid")) or {}).get("note_id")
+        return drive_reference(int(req["donem"]), int(req["modul"]), query_text, prefer)
     return "(Ders notu kaynağı bağlı değil: yalnızca genel tıp bilgisi kullanıldı)", {}
 
 
@@ -950,9 +1165,10 @@ def main():
             cmd_create(int(args[0]), int(args[1]))
         elif cmd == "download":
             cmd_download(args[0], args[1])
-        elif cmd in ("solve", "summary", "notefile", "chat"):
+        elif cmd in ("solve", "summary", "notefile", "chat", "index"):
             req = json.loads(sys.stdin.read())
-            {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat}[cmd](req)
+            {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,
+             "index": cmd_index}[cmd](req)
         else:
             raise SystemExit(f"bilinmeyen komut: {cmd}")
     except Exception as e:  # noqa: BLE001
