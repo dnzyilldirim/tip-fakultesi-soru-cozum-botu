@@ -11,11 +11,11 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 - [x] 5 Ayrıştırıcı testleri — örnek PDF metinleriyle (Gemini fixture hazırlar) otomatik test.
 
 ## Doğruluk ve güven (Altyapı'dan hemen sonra — kullanıcı isteği)
-- [ ] 6 Cevap anahtarı karşılaştırması — parser'ın "Cevap: X"i ile model cevabı farklıysa ⚠️ + ikinci modelle yeniden çözüm.
-- [ ] 7 Güven etiketi — Notla doğrulandı / Notta yok / Anahtarla çelişiyor.
-- [ ] 8 Kaynak alıntısı — notun ilgili cümlesi + sayfa; tıklayınca PDF o sayfada. (İndeksteki eşlemeden.)
-- [ ] 9 Not tarihi farkı uyarısı — soru yılı ile not yılı (2029/2030) farklıysa.
-- [ ] 10 "Bu çözüm yanlış" düğmesi — geri bildirim kaydı + yeniden çözüm. (Veritabanına.)
+- [x] 6 Cevap anahtarı karşılaştırması — parser'ın "Cevap: X"i ile model cevabı farklıysa ⚠️ + ikinci modelle yeniden çözüm. (Kota için yeniden çözüm otomatik değil, "Güçlü modelle kontrol et" düğmesiyle.)
+- [x] 7 Güven etiketi — Notla doğrulandı / Notta yok / Anahtarla çelişiyor.
+- [x] 8 Kaynak alıntısı — notun ilgili cümlesi + sayfa; tıklayınca PDF o sayfada. (İndeksteki eşlemeden.)
+- [x] 9 Not tarihi farkı uyarısı — soru yılı ile not yılı (2029/2030) farklıysa.
+- [x] 10 "Bu çözüm yanlış" düğmesi — geri bildirim kaydı + yeniden çözüm. (Veritabanına.)
 
 ## Öncelikli (kullanıcı isteği) — 1'e bağlı
 - [ ] 18 Not ısı haritası — soru çıkmış paragraflar renkli, soru sayısıyla.

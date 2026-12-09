@@ -82,6 +82,7 @@ struct SolutionPane: View {
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             if !state.missingLogins.isEmpty { LoginBanner() }
+            if let t = state.trust() { TrustBar(t: t) }
             // Üst: çözüm · Alt: sohbet (aradaki çizgi sürüklenerek yükseklik ayarlanır)
             SplitView(vertical: false, autosave: "SolutionSplit", panes: [
                 .init(view: AnyView(SolutionBody().environmentObject(state)), min: 160, initial: nil, holding: 200),
@@ -94,6 +95,85 @@ struct SolutionPane: View {
         guard let t = state.activeTab, case .exam(let f) = t.kind,
               let q = state.questionsByTab[t.id]?.first(where: { $0.index == state.selectedQuestion }) else { return }
         state.select(q, in: f, reSolve: true)
+    }
+}
+
+/// Çözümün üstündeki güven şeridi: etiket, anahtar çelişkisi, not yılı farkı, kaynak alıntısı, "yanlış" düğmesi
+struct TrustBar: View {
+    @EnvironmentObject var state: AppState
+    let t: AppState.Trust
+    @State private var asking = false
+    @State private var reason = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                chip
+                if let k = t.key {
+                    Text(t.answer.map { "Anahtar \(k) · Çözüm \($0)" } ?? "Anahtar \(k)")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                if let ny = t.noteYear, let qy = t.questionYear, ny != qy {
+                    Label("Soru \(qy), not \(ny)", systemImage: "calendar.badge.exclamationmark")
+                        .font(.caption).foregroundStyle(abs(ny - qy) >= 2 ? .orange : .secondary)
+                        .help("Soru ile kullanılan ders notu farklı yıllara ait; ders içeriği ya da hoca değişmiş olabilir")
+                }
+                Spacer()
+                if t.label == .conflict {
+                    Button { state.reSolveChecked() } label: { Label("Güçlü modelle kontrol et", systemImage: "checkmark.shield") }
+                        .controlSize(.small)
+                        .help("Görev modelleri > Anahtarla çelişen sorular modeliyle (varsayılan Orchestrator) yeniden çözer")
+                }
+                Button { asking = true } label: { Label("Bu çözüm yanlış", systemImage: "hand.thumbsdown") }
+                    .controlSize(.small)
+                    .popover(isPresented: $asking, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Neden yanlış? (isteğe bağlı)").font(.callout.weight(.medium))
+                            TextField("ör. doğru cevap C, notta s. 12'de geçiyor", text: $reason, axis: .vertical)
+                                .lineLimit(2...4).frame(width: 300)
+                            HStack {
+                                Spacer()
+                                Button("Vazgeç") { asking = false }
+                                Button("Kaydet ve yeniden çöz") {
+                                    asking = false
+                                    state.reSolveChecked(feedback: reason.trimmingCharacters(in: .whitespacesAndNewlines))
+                                    reason = ""
+                                }.keyboardShortcut(.defaultAction)
+                            }
+                        }.padding(12)
+                    }
+            }
+            if let q = t.quote {
+                Button { state.openSource(t) } label: {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "quote.opening").font(.caption2).foregroundStyle(.secondary)
+                        Text(q).font(.caption).foregroundStyle(.primary).multilineTextAlignment(.leading).lineLimit(3)
+                        Spacer(minLength: 4)
+                        Text([t.lesson.map { String($0.prefix(40)) }, t.page.map { "s. \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Ders notunu bu sayfada aç")
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(color.opacity(0.07))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    var color: Color {
+        switch t.label { case .verified: return .green; case .notInNote: return .gray; case .conflict: return .orange; case .unknown: return .clear }
+    }
+
+    @ViewBuilder var chip: some View {
+        switch t.label {
+        case .verified: Label("Notla doğrulandı", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+        case .notInNote: Label("Notta yok", systemImage: "questionmark.folder").foregroundStyle(.secondary)
+        case .conflict: Label("Anahtarla çelişiyor", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        case .unknown: Label("İndekslenmemiş", systemImage: "circle.dashed").foregroundStyle(.secondary)
+        }
     }
 }
 

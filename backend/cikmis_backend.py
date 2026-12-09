@@ -602,7 +602,9 @@ def module_notes(donem: int, modul: int) -> list[dict]:
     """Modülün ders notları listesi (2030 öncelikli, eksikler 2029), 7 gün önbellekli."""
     cache = CACHE / f"notes_d{donem}_m{modul}.json"
     if cache.exists() and time.time() - cache.stat().st_mtime < 7 * 86400:
-        return json.loads(cache.read_text())
+        data = json.loads(cache.read_text())
+        if not data or "year" in data[0]:    # eski önbellekte not yılı yok: bir kez yeniden tara
+            return data
     import contextlib
     emit(type="status", text="Drive'da modülün ders notları aranıyor…")
     sc = drive()
@@ -610,7 +612,7 @@ def module_notes(donem: int, modul: int) -> list[dict]:
     with contextlib.redirect_stdout(sys.stderr):
         items, _ = S.discover_sources(sc, donem, modul, primary, fallback, None, False,
                                       True, True, True, False)
-    out = [{"id": it.file_id, "name": it.name, "mime": it.mime_type} for it in items
+    out = [{"id": it.file_id, "name": it.name, "mime": it.mime_type, "year": it.source_year} for it in items
            if it.category == "not" and Path(it.name).suffix.lower() in (".pdf", ".pptx", ".ppt", ".docx", ".doc")]
     cache.write_text(json.dumps(out, ensure_ascii=False))
     return out
@@ -889,6 +891,18 @@ def cmd_index(req: dict):
     if not ci.rows:
         raise RuntimeError("Ders notu parçası yok (Drive'da bu modülün notu bulunamadı)")
     now = time.time()
+    # Modüle özgü sınavın sorusu "başka modül" olamaz: modelin 0 dediklerini idf ile en yakın derse bağla (model çağrısı yok)
+    for r in DBM.rows(con, """SELECT q.id, q.text, q.exam_name FROM mappings m JOIN questions q ON q.id = m.qid
+                             WHERE q.donem=? AND q.modul=? AND m.method='disi'""", (donem, modul)):
+        if MULTI_MODULE.search(r["exam_name"] or ""):
+            continue
+        sc = ci.score(r["text"])
+        best_s, best_n = ci.rank_notes(sc)[0]
+        ch = ci.best_chunk(sc, best_n)
+        if ch:
+            con.execute("UPDATE mappings SET note_id=?, chunk_idx=?, lesson=?, teacher=?, score=?, method='idf', date=? WHERE qid=?",
+                        (best_n, ch["idx"], ch["lesson"], ch["teacher"], best_s, now, r["id"]))
+    con.commit()
     qs = []
     for ex in req.get("exams", []):
         for q in ex.get("questions", []):
@@ -959,6 +973,8 @@ def cmd_index(req: dict):
     outside = 0
     for qid, (sc, best_n, best_s, margin) in results.items():
         note = "" if qid in outside_idf else by_model.get(qid, best_n)
+        if note == "" and not MULTI_MODULE.search(qrows[qid]["exam_name"] or ""):
+            note = best_n
         if note == "":
             outside += 1
             con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,NULL,NULL,?,?,'disi',?)",
@@ -1047,6 +1063,14 @@ def cmd_solve(req: dict):
         reference, info = get_reference(req, q, NLM_QUERY.format(question=q))
     except Exception as e:  # noqa: BLE001
         reference, info = f"(Ders notuna ulaşılamadı: {e})", {}
+    key, prev, fb = req.get("answer_key"), req.get("previous_answer"), req.get("feedback")
+    if key and prev and key != prev:
+        reference += (f"\n\nDİKKAT: PDF'teki cevap anahtarı {key}, önceki model çözümü {prev} dedi. İkisini ders notuna göre "
+                      "tarafsızca değerlendir; hangisinin doğru olduğunu ve diğerinin neden yanlış olduğunu açıkça yaz. "
+                      "Anahtar da hatalı olabilir (öğrenci işaretlemesi).")
+    if fb:
+        reference += (f"\n\nÖĞRENCİ GERİ BİLDİRİMİ: Önceki çözüm ({prev or 'cevap belirsiz'}) yanlış bulundu. Gerekçe: {fb}\n"
+                      "Soruyu baştan, ders notuna dayanarak yeniden çöz; önceki cevabı körü körüne tekrarlama.")
     if pdf_note:
         reference += f"\n\nÇIKMIŞ PDF'İNDEKİ AÇIKLAMALI CEVAP (öğrenci notu; doğruluğunu ders notlarıyla kontrol et):\n{pdf_note}"
     if info:

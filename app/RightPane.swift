@@ -261,7 +261,7 @@ struct RightPane: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .note(_, let path):
-                PDFKitView(url: URL(fileURLWithPath: path))
+                PDFKitView(url: URL(fileURLWithPath: path), goToPage: state.notePage[path])
             case .summary(_, let md):
                 MarkdownView(markdown: md.isEmpty ? state.summaryMarkdown : md,
                              placeholder: state.summaryLoading ? "Özet hazırlanıyor…" : "Özet yok")

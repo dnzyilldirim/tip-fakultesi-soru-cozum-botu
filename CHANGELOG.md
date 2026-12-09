@@ -8,7 +8,15 @@
 - Modül indeksleme: modüldeki sınavlar (2018 ve sonrası) ayrıştırılıp her soru ders notundaki ilgili paragrafa eşlenir; belirsiz olanlar ucuz modele sorulur. Sol menüde durum satırı.
 - Tüm sınavı önceden çözme: soru şeridinin üstündeki "Hepsi" düğmesi.
 
+### Doğruluk ve güven
+- Çözümün üstünde güven şeridi: "Notla doğrulandı / Notta yok / Anahtarla çelişiyor".
+- PDF'teki cevap anahtarı çözümle farklıysa uyarı ve "Güçlü modelle kontrol et" (varsayılan Orchestrator).
+- Kaynak alıntısı: ders notundaki ilgili cümle ve sayfa; tıklayınca not o sayfada açılır.
+- Soru ile ders notu farklı yıllara aitse uyarı.
+- "Bu çözüm yanlış" düğmesi: gerekçe kaydedilir, soru yeniden çözülür.
+
 ### Düzeltilenler
+- İndeksleme: final/bütünlemedeki başka modül soruları ayrılır; eşleme–not bağlantısı kalıcı; bozuk metinli sayfalar OCR ile okunur.
 - Ayrıştırıcı: noktalamasız cevap anahtarı tabloları, "Soru 12:" biçimli çözümler, tek hücreye düşen tablo satırları, tekrar basılmış soru numaraları ve karma (kısmen taranmış) sayfalar.
 
 ## 0.9.2 — 2026-12-07

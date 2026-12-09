@@ -259,6 +259,10 @@ final class AppState: ObservableObject {
     @Published var chatting = false
     @Published var chatScrollKey = 0
     private var currentKey: String?
+    @Published var currentQuestion: Question?
+    @Published var currentExam: ExamFile?
+    /// Not sekmesinde gidilecek sayfa (0 tabanlı), dosya yoluna göre
+    @Published var notePage: [String: Int] = [:]
     private var currentQuestionText = ""
 
     /// Önbellek klasörü adı (test kopyası Info.plist'te kendi adını verir; veriler karışmaz)
@@ -689,6 +693,8 @@ final class AppState: ObservableObject {
         let key = "\(exam.id)_\(q.index)"
         currentKey = key
         currentQuestionText = q.text
+        currentQuestion = q
+        currentExam = exam
         chat = []
         chatting = false
 
@@ -774,12 +780,14 @@ final class AppState: ObservableObject {
     }
 
     private func startSolve(_ q: Question, in exam: ExamFile, key: String,
-                            partsOverride: [[String: Any]]? = nil, onFinish: (() -> Void)? = nil) {
+                            partsOverride: [[String: Any]]? = nil, extra: [String: Any] = [:], onFinish: (() -> Void)? = nil) {
         var req: [String: Any] = sourcePayload
         req["note_id"] = nil   // yeni soruda dersi baştan bul
         let solveMode: SolveMode = partsOverride != nil ? .tekil : mode
         req.merge(["qid": key, "question": q.text, "mode": solveMode.rawValue, "label": q.label, "exam": exam.name,
                    "explanation": q.explanation ?? ""]) { $1 }
+        req.merge(extra) { $1 }
+        if let k = Self.answerKey(q) { req["answer_key"] = k }
         let parts = partsOverride ?? participantsPayload()
         req["participants"] = parts
         let modeTitle = solveMode.title + " · " + parts.map { p in
@@ -835,6 +843,105 @@ final class AppState: ObservableObject {
                   let idx = Int(base[base.index(after: us)...]) else { continue }
             solvedNumbers[String(base[..<us]), default: []].insert(idx)
         }
+    }
+
+    // MARK: - Doğruluk ve güven (madde 6–10)
+
+    /// PDF'teki cevap anahtarı harfi (ayrıştırıcının "Cevap: X" açıklaması)
+    static func answerKey(_ q: Question?) -> String? {
+        guard let e = q?.explanation, let r = e.range(of: #"^Cevap:\s*([A-E])"#, options: .regularExpression) else { return nil }
+        return String(e[r].last!)
+    }
+
+    struct Trust {
+        enum Label { case verified, notInNote, conflict, unknown }
+        var label: Label
+        var key: String?, answer: String?
+        var lesson: String?, noteID: String?, noteName: String?, page: Int?
+        var quote: String?
+        var noteYear: Int?, questionYear: Int?
+    }
+
+    /// Seçili sorunun güven bilgisi (çözüm metni + cevap anahtarı + indeks eşlemesi)
+    func trust() -> Trust? {
+        guard let q = currentQuestion, let ex = currentExam, !solutionMarkdown.isEmpty, !solving else { return nil }
+        let key = Self.answerKey(q), answer = DB.extractAnswer(solutionMarkdown)
+        let qid = "\(ex.id)_\(q.index)"
+        let m = DB.shared.query("""
+            SELECT m.method, m.lesson, m.note_id, c.page, c.text, c.note_name FROM mappings m
+            LEFT JOIN chunks c ON c.note_id = m.note_id AND c.idx = m.chunk_idx WHERE m.qid = ?
+            """, [qid]).first
+        var t = Trust(label: .unknown, key: key, answer: answer)
+        t.lesson = m?["lesson"] as? String
+        t.noteID = m?["note_id"] as? String
+        t.noteName = m?["note_name"] as? String
+        if let p = m?["page"] as? Int, p > 0 { t.page = p }
+        if let text = m?["text"] as? String { t.quote = Self.bestSentence(text, for: q.text) }
+        t.questionYear = Self.yearOf(q.section) ?? Int(ex.year) ?? Self.yearOf(ex.name)
+        if let nid = t.noteID { t.noteYear = noteYear(nid) }
+        let lower = solutionMarkdown.lowercased()
+        let saysMissing = lower.contains("ders notunda geçmiyor") || lower.contains("notta geçmiyor") || lower.contains("notta yok")
+        if let k = key, let a = answer, k != a { t.label = .conflict }
+        else if saysMissing || m?["method"] as? String == "disi" || (m != nil && t.noteID == nil) { t.label = .notInNote }
+        else if m != nil { t.label = .verified }
+        return t
+    }
+
+    /// Not parçasından soruyla en çok örtüşen cümle
+    static func bestSentence(_ chunk: String, for question: String) -> String? {
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().split { !$0.isLetter }.filter { $0.count >= 4 }.map { String($0.prefix(6)) })
+        }
+        let qw = words(question)
+        let sentences = chunk.replacingOccurrences(of: "\n", with: " ")
+            .components(separatedBy: CharacterSet(charactersIn: ".;!?•"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count > 25 }
+        guard let best = sentences.max(by: { words($0).intersection(qw).count < words($1).intersection(qw).count }) else { return nil }
+        return best.count > 280 ? String(best.prefix(277)) + "…" : best
+    }
+
+    /// Notun ait olduğu yıl (Drive'daki dönem klasörü; notes_d*_m*.json "year" alanı)
+    private func noteYear(_ id: String) -> Int? {
+        let url = DB.root.appendingPathComponent("notes_d\(donem)_m\(modul).json")
+        guard let d = try? Data(contentsOf: url), let list = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return nil }
+        return list.first { $0["id"] as? String == id }?["year"] as? Int
+    }
+
+    /// Kaynak alıntısına tıklayınca ders notunu ilgili sayfada açar
+    func openSource(_ t: Trust) {
+        guard let id = t.noteID else { return }
+        let name = t.noteName ?? "not.pdf"
+        let title = "Not: " + (t.lesson ?? name)
+        let page = max(0, (t.page ?? 1) - 1)
+        let path = DB.root.appendingPathComponent("files/\(id).pdf").path
+        if FileManager.default.fileExists(atPath: path) {
+            notePage[path] = page
+            open(.note(title: t.lesson ?? name, path: path), title: title)
+            return
+        }
+        Backend.run(["download", id, name.lowercased().hasSuffix(".pdf") ? name : name + ".pdf"], onEvent: { [weak self] e in
+            guard let self, e["type"] as? String == "file", let p = e["path"] as? String else { return }
+            self.notePage[p] = page
+            self.open(.note(title: t.lesson ?? name, path: p), title: title)
+        })
+    }
+
+    /// Anahtarla çelişki ya da "yanlış" bildirimi: görev modelinde (varsayılan Orchestrator) yeniden çöz
+    func reSolveChecked(feedback: String? = nil) {
+        guard let q = currentQuestion, let ex = currentExam, !solving else { return }
+        let key = "\(ex.id)_\(q.index)"
+        let old = DB.extractAnswer(solutionMarkdown)
+        var extra: [String: Any] = ["previous_answer": old ?? ""]
+        if let f = feedback {
+            DB.shared.exec("INSERT INTO feedback (qid, reason, old_answer, date) VALUES (?, ?, ?, ?)",
+                           [key, f, old, Date().timeIntervalSince1970])
+            extra["feedback"] = f.isEmpty ? "(gerekçe yazılmadı)" : f
+        }
+        solutionMarkdown = ""
+        solutionStatus = "Başlıyor…"
+        solving = true
+        chat = []
+        startSolve(q, in: ex, key: key, partsOverride: taskPayload(.conflict), extra: extra)
     }
 
     // MARK: - Ders notu ve özet
