@@ -41,11 +41,12 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS c_note ON chunks(note_id, idx);
 CREATE INDEX IF NOT EXISTS c_mod ON chunks(donem, modul);
 
--- Soru → ders notu parçası eşlemesi
+-- Soru → ders notu parçası eşlemesi. Parça (note_id, chunk_idx) ile bağlanır (chunks yeniden kurulsa da kopmaz).
+-- method: idf | model | disi (Final/Büt'teki başka modül sorusu: note_id/lesson boş)
 CREATE TABLE IF NOT EXISTS mappings (
     qid TEXT PRIMARY KEY,
-    chunk_id INTEGER, note_id TEXT, lesson TEXT, teacher TEXT,
-    score REAL, margin REAL, method TEXT,    -- method: idf | model
+    note_id TEXT, chunk_idx INTEGER, lesson TEXT, teacher TEXT,
+    score REAL, margin REAL, method TEXT,
     date REAL
 );
 CREATE INDEX IF NOT EXISTS m_note ON mappings(note_id);

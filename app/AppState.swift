@@ -543,12 +543,13 @@ final class AppState: ObservableObject {
     /// İndeks değişince artar: ısı haritası / benzer sorular gibi görünümler yenilenir
     @Published var indexVersion = 0
 
-    func indexStats() -> (questions: Int, mapped: Int, byModel: Int) {
+    /// mapped: işlenmiş (eşli + modül dışı), outside: Final/Büt'teki başka modül soruları
+    func indexStats() -> (questions: Int, mapped: Int, outside: Int) {
         let r = DB.shared.query("""
-            SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method = 'model' THEN 1 ELSE 0 END) AS bm
+            SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method = 'disi' THEN 1 ELSE 0 END) AS o
             FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem = ? AND q.modul = ?
             """, [donem, modul]).first ?? [:]
-        return (r["q"] as? Int ?? 0, r["m"] as? Int ?? 0, r["bm"] as? Int ?? 0)
+        return (r["q"] as? Int ?? 0, r["m"] as? Int ?? 0, r["o"] as? Int ?? 0)
     }
 
     /// Aynı sınavın "işaretli" kopyası varsa yalnızca birini al (soru sayıları şişmesin)
@@ -592,6 +593,12 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// İndeksleme sırası: modüle özgü sınavlar (0), dönem sonu final/büt (1), toplu dosyalar (2)
+    static func examRank(_ f: ExamFile) -> Int {
+        if f.year == "Toplu" { return 2 }
+        return f.name.range(of: #"(?i)final|büt|but"#, options: .regularExpression) != nil ? 1 : 0
+    }
+
     /// force: daha önce ayrıştırılmış sınavları da yeniden ayrıştır ("Yenile")
     func indexModule(force: Bool = false) {
         guard !indexing, connections[.drive] == .ok, !exams.isEmpty else { return }
@@ -603,9 +610,12 @@ final class AppState: ObservableObject {
         let list = indexableExams()
             .filter { f in (Int(f.year) ?? 9999) >= Self.minYear && (Self.yearOf(f.name).map { $0 >= Self.minYear } ?? true) }
             .filter { force || !done0.contains($0.id) }
-            .sorted { ($0.year == "Toplu" ? 1 : 0, $0.name) < ($1.year == "Toplu" ? 1 : 0, $1.name) }
+            .sorted { (Self.examRank($0), $0.name) < (Self.examRank($1), $1.name) }
         let live = { self.donem == d && self.modul == m }
         let st = indexStats()
+        // İndeksleyici sürümü değiştiyse (ör. v2: eşleme şeması/modül dışı) eşlemeler baştan kurulur
+        let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["chunks_\(d)_\(m)_v2"]).isEmpty
+        let force = force || stale
         if list.isEmpty && st.mapped >= st.questions && !force { indexing = false; return }
         Task { @MainActor in
             var done = 0, failed: String?

@@ -737,7 +737,12 @@ TEACHER_PAT = re.compile(r"((?:Prof\.?\s*Dr\.?|Doç\.?\s*Dr\.?|Dr\.?\s*Öğr\.?\
 
 
 def lesson_name(note_name: str) -> str:
-    return re.sub(r"\.(pdf|pptx?|docx?)$", "", strip_copy(note_name), flags=re.I)
+    import unicodedata
+    n = unicodedata.normalize("NFC", re.sub(r"\.(pdf|pptx?|docx?)$", "", strip_copy(note_name), flags=re.I))
+    return re.sub(r"\s+", " ", n).strip(" -_")
+
+
+MULTI_MODULE = re.compile(r"final|b[uü]t|b[uü]t[uü]nleme|tüm|tum ", re.I)
 
 
 def split_chunks(text: str) -> list[tuple[int, str]]:
@@ -760,10 +765,11 @@ def split_chunks(text: str) -> list[tuple[int, str]]:
 def build_chunks(con, donem: int, modul: int) -> int:
     """Modülün ders notlarını parçalayıp chunks tablosuna yazar (not listesi değişmediyse dokunmaz)."""
     notes = module_notes(donem, modul)
-    have = {r["note_id"] for r in DBM.rows(con, "SELECT DISTINCT note_id FROM chunks WHERE donem=? AND modul=?", (donem, modul))}
-    want = {n["id"] for n in notes}
-    if have == want and have:
-        return len(want)
+    key = f"chunks_{donem}_{modul}_v2"
+    want = ",".join(sorted(n["id"] for n in notes))
+    got = con.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+    if got and got[0] == want:
+        return len(notes)
     emit(type="index", stage="Ders notları parçalanıyor", done=0, total=len(notes))
 
     def load(n):
@@ -771,7 +777,7 @@ def build_chunks(con, donem: int, modul: int) -> int:
             t = note_text(n["id"], n["name"], n["mime"])
             # Eski önbellekte sayfa ayırıcı yok: PDF yerelde varsa yeniden çıkar (sayfa numarası için)
             pdf = FILES / f"{n['id']}.pdf"
-            if "\f" not in t and pdf.exists():
+            if ("\f" not in t or DBM.broken(t)) and pdf.exists():
                 r = subprocess.run([str(PDFTEXT), str(pdf)], capture_output=True, text=True, timeout=300)
                 if "\f" in r.stdout:
                     t = r.stdout
@@ -791,6 +797,7 @@ def build_chunks(con, donem: int, modul: int) -> int:
                 [(donem, modul, n["id"], n["name"], lesson_name(n["name"]), teacher, k, pg, c)
                  for k, (pg, c) in enumerate(split_chunks(t))])
             emit(type="index", stage="Ders notları parçalanıyor", done=i + 1, total=len(notes))
+    con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (key, want))
     con.commit()
     return len(notes)
 
@@ -800,8 +807,9 @@ class ChunkIndex:
 
     def __init__(self, con, donem: int, modul: int):
         import math
-        self.rows = DBM.rows(con, "SELECT id, note_id, lesson, teacher, page, text FROM chunks WHERE donem=? AND modul=? ORDER BY note_id, idx",
-                             (donem, modul))
+        # Bozuk metinli parçalar ("0sszsğsss", kopuk harfler) puanlamaya girmez
+        self.rows = [r for r in DBM.rows(con, "SELECT id, note_id, idx, lesson, teacher, page, text FROM chunks WHERE donem=? AND modul=? ORDER BY note_id, idx",
+                                         (donem, modul)) if not DBM.broken(r["text"])]
         self.toks = [set(toks(r["text"])) for r in self.rows]
         df: dict[str, int] = {}
         for ts in self.toks:
@@ -813,6 +821,12 @@ class ChunkIndex:
     def score(self, query: str) -> list[float]:
         qt = set(toks(query))
         return [sum(self.idf[w] for w in qt & ts) for ts in self.toks]
+
+    def coverage(self, query: str, best: float) -> float:
+        """En iyi parçanın puanı / sorunun tüm kelimelerinin idf toplamı (0–1): düşükse soru bu modülde olmayabilir."""
+        import math
+        tot = sum(self.idf.get(w, math.log(max(2, len(self.rows)))) for w in set(toks(query)))
+        return best / tot if tot else 0.0
 
     def rank_notes(self, scores: list[float]) -> list[tuple[float, str]]:
         per: dict[str, list[float]] = {}
@@ -827,10 +841,10 @@ class ChunkIndex:
         return self.rows[max(cand)[1]]
 
 
-CLASSIFY = """Aşağıda bir tıp fakültesi modülünün DERS LİSTESİ ve bu modülün sınav soruları var. Her sorunun hangi derse ait olduğunu belirle.
+CLASSIFY = """Aşağıda bir tıp fakültesi modülünün DERS LİSTESİ ve sınav soruları var. Soruların bir kısmı dönem sonu (final/bütünleme) sınavlarından olduğu için BAŞKA MODÜLLERE ait olabilir. Her sorunun bu listedeki hangi derse ait olduğunu belirle.
 Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
 <soru kimliği>: <ders numarası>
-Emin değilsen en olası dersi seç.
+Soru listedeki derslerin hiçbirinin konusu değilse (başka modülün konusu) ders numarası olarak 0 yaz. Listedeki bir dersin konusuysa en olası dersi seç.
 
 DERS LİSTESİ:
 {lessons}
@@ -840,7 +854,7 @@ SORULAR:
 
 
 def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tuple[str, str]]) -> dict[str, str]:
-    """items: (qid, metin) → {qid: note_id}. 20'şerli gruplar halinde."""
+    """items: (qid, metin) → {qid: note_id; modül dışıysa ""}. 20'şerli gruplar halinde."""
     out: dict[str, str] = {}
     ltxt = "\n".join(f"{i + 1}. {name}" for i, (_, name) in enumerate(lessons))
     for b in range(0, len(items), 20):
@@ -854,7 +868,9 @@ def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tu
             continue
         for m in re.finditer(r"(S\d+)\s*[:\-]\s*(\d+)", ans):
             k, li = m.group(1), int(m.group(2)) - 1
-            if k in keys and 0 <= li < len(lessons):
+            if k in keys and li == -1:
+                out[keys[k]] = ""
+            elif k in keys and 0 <= li < len(lessons):
                 out[keys[k]] = lessons[li][0]
         emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 20, len(items)), total=len(items))
     return out
@@ -889,7 +905,8 @@ def cmd_index(req: dict):
         qs = [r["id"] for r in DBM.rows(con, "SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem=? AND q.modul=? AND m.qid IS NULL", (donem, modul))]
     elif req.get("remap"):
         qs = [r["id"] for r in DBM.rows(con, "SELECT id FROM questions WHERE donem=? AND modul=?", (donem, modul))]
-    texts = {r["id"]: r["text"] for r in DBM.rows(con, f"SELECT id, text FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
+    qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
+    texts = {k: r["text"] for k, r in qrows.items()}
 
     ambiguous, results = [], {}
     for i, qid in enumerate(qs):
@@ -899,7 +916,9 @@ def cmd_index(req: dict):
         second = ranked[1][0] if len(ranked) > 1 else 0.0
         margin = best_s / second if second > 0 else (9.0 if best_s > 0 else 0.0)
         results[qid] = (sc, best_n, best_s, margin)
-        if best_s <= 0 or margin < 1.25:
+        # Belirsiz: puan yok, fark az, kapsama düşük, bozuk metin ya da dönem sonu sınavı (başka modül sorusu olabilir)
+        multi = bool(MULTI_MODULE.search(qrows[qid]["exam_name"] or ""))
+        if best_s <= 0 or margin < 1.25 or multi or DBM.broken(texts[qid]) or ci.coverage(texts[qid], max(sc)) < 0.2:
             ambiguous.append(qid)
         if (i + 1) % 25 == 0 or i + 1 == len(qs):
             emit(type="index", stage="Sorular notlarla eşleniyor", done=i + 1, total=len(qs))
@@ -915,16 +934,22 @@ def cmd_index(req: dict):
         by_model = classify_with_model(pt, lessons, [(q, texts[q]) for q in ambiguous])
 
     lessons_count: dict[str, int] = {}
+    outside = 0
     for qid, (sc, best_n, best_s, margin) in results.items():
         note = by_model.get(qid, best_n)
+        if note == "":
+            outside += 1
+            con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,NULL,NULL,?,?,'disi',?)",
+                        (qid, best_s, margin, now))
+            continue
         ch = ci.best_chunk(sc, note)
         if not ch:
             continue
-        con.execute("INSERT OR REPLACE INTO mappings (qid, chunk_id, note_id, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (qid, ch["id"], note, ch["lesson"], ch["teacher"], best_s, margin, "model" if qid in by_model else "idf", now))
+        con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (qid, note, ch["idx"], ch["lesson"], ch["teacher"], best_s, margin, "model" if qid in by_model else "idf", now))
         lessons_count[ch["lesson"]] = lessons_count.get(ch["lesson"], 0) + 1
     con.commit()
-    emit(type="indexed", questions=len(qs), ambiguous=len(ambiguous), by_model=len(by_model), lessons=lessons_count)
+    emit(type="indexed", questions=len(qs), ambiguous=len(ambiguous), by_model=len(by_model), outside=outside, lessons=lessons_count)
     emit(type="done")
 
 
@@ -933,7 +958,7 @@ def mapping_for(qid: str | None) -> dict | None:
         return None
     try:
         con = DBM.connect(CACHE)
-        r = DBM.rows(con, "SELECT m.*, c.page, c.text AS chunk_text FROM mappings m LEFT JOIN chunks c ON c.id = m.chunk_id WHERE m.qid=?", (qid,))
+        r = DBM.rows(con, "SELECT m.*, c.page, c.text AS chunk_text FROM mappings m LEFT JOIN chunks c ON c.note_id = m.note_id AND c.idx = m.chunk_idx WHERE m.qid=?", (qid,))
         return r[0] if r else None
     except Exception as e:  # noqa: BLE001
         log(f"eşleme okunamadı: {e}")

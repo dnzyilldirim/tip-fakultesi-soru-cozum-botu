@@ -97,7 +97,8 @@ struct IndexRow: View {
             if state.indexing { ProgressView().controlSize(.mini) }
             Text(state.indexing ? state.indexStatus
                  : !state.indexStatus.isEmpty ? state.indexStatus
-                 : st.questions == 0 ? "İndeks yok" : "İndeks: \(st.mapped)/\(st.questions) soru notla eşli")
+                 : st.questions == 0 ? "İndeks yok"
+                 : "İndeks: \(st.mapped - st.outside) soru notla eşli" + (st.outside > 0 ? " · \(st.outside) başka modülün" : "") + (st.mapped < st.questions ? " · \(st.questions - st.mapped) bekliyor" : ""))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 0)
             if !state.indexing {

@@ -13,8 +13,20 @@ SCHEMA = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
 def connect(cache: Path) -> sqlite3.Connection:
     con = sqlite3.connect(cache / "sorubot.db", timeout=8)
     con.row_factory = sqlite3.Row
+    cols = {r[1] for r in con.execute("PRAGMA table_info(mappings)")}
+    if cols and "chunk_idx" not in cols:
+        con.execute("DROP TABLE mappings")   # eski şema: chunk_id kopuk; eşlemeler yeniden kurulur
     con.executescript(SCHEMA)
     return con
+
+
+def broken(text: str) -> bool:
+    """Bozuk metin katmanı: kopuk harfler ya da 'sssss' tekrarları (idf eşlemesine güvenilmez)."""
+    words = re.findall(r"[^\W\d_]+", text)
+    if len(words) < 30:
+        return False
+    short = sum(1 for w in words if len(w) <= 2)
+    return short / len(words) > 0.4 or len(re.findall(r"([^\W\d_])\1{4,}", text)) > 3
 
 
 def norm(text: str) -> str:

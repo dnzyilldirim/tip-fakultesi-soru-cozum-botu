@@ -26,7 +26,7 @@ enum QuestionParser {
         }
         // Metin katmanı yoksa ya da çok azsa (taranmış / karma sayfa: yalnızca başlık metni) yazı tanıma ile oku
         let chars = lines.reduce(0) { $0 + $1.text.count }
-        if chars < 40 { lines = ocrLines(page) }
+        if chars < 40 || brokenText(lines.map(\.text).joined(separator: " ")) { let o = ocrLines(page); if !o.isEmpty { lines = o } }
         else if chars < 250 {
             let o = ocrLines(page)
             if o.reduce(0, { $0 + $1.text.count }) > chars * 3 { lines = o }
@@ -276,6 +276,15 @@ enum QuestionParser {
             return Line(text: t, rect: CGRect(x: box.minX + b.minX * box.width, y: box.minY + b.minY * box.height,
                                               width: b.width * box.width, height: b.height * box.height))
         }
+    }
+
+    /// Bozuk metin katmanı: kopuk harfler ("f zyoloj ") ya da "sssss" tekrarları
+    static func brokenText(_ t: String) -> Bool {
+        let words = t.split { !$0.isLetter }
+        guard words.count >= 30 else { return false }
+        let short = words.filter { $0.count <= 2 }.count
+        let repeats = (try? NSRegularExpression(pattern: #"(\p{L})\1{4,}"#))?.numberOfMatches(in: t, range: NSRange(location: 0, length: (t as NSString).length)) ?? 0
+        return Double(short) / Double(words.count) > 0.4 || repeats > 3
     }
 
     static func isScanned(url: URL) -> Bool {
