@@ -146,7 +146,8 @@ struct LessonCardView: View {
         .onAppear {
             ai = state.meta("cardai_\(noteID)")
             // Kart yoksa model hazırsa kendiliğinden oluşturulur (bir kez; sonra kayıtlı kart açılır)
-            if ai == nil, !aiRunning, !state.availableProviders.isEmpty { runAI() }
+            // Kart yoksa ya da yarım kalmışsa (5. başlık yok: ret/kesilme) yeniden yazılır
+            if ai == nil || !(ai ?? "").contains("### 5"), !aiRunning, !state.availableProviders.isEmpty { runAI() }
             if !compact { state.study("card", note: noteID) { e in if e["type"] as? String == "card" { card = e["data"] as? [String: Any] } } }
         }
     }
