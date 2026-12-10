@@ -42,7 +42,7 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 - [ ] N4 Bu gece kurulan özelliklerin algoritmaları (aşağıdaki "Sabah sorulacaklar").
 
 ### Sabah sorulacaklar (düşük kalanlar / kullanıcı kararı gerekenler)
-- Sayım kuralı (`solid` görünümü): son 4 yıl, final/büt yok, 160+ soruluk derleme yok, tekrar grubu başına 1, yalnızca Opus ya da belirgin idf. Haftalık dosyalar (Hafta N, D3M2H1…H8) sayılıyor: gerçekten o yılın sınavı mı, çok yıllık derleme mi?
+- Sayım kuralı (`solid` görünümü): yalnızca 2026–2029 (Drive'da 2026 sınavı bulunamadı; 2030 sayılmıyor), final/büt yok, 160+ soruluk derleme yok, tekrar grubu başına 1, yalnızca Opus ya da belirgin idf. haftalık derlemeler (Hafta N, D3M2H1…) sayılmıyor (kullanıcı onayladı).
 - Opus "hiçbiri" oranı: M2 %18, M3 %32 → bu sorular ısı haritasına girmiyor. Not listesi eksik mi (2029 yedek notlar), yoksa gerçekten modül dışı mı?
 - Plan (25): okuma süresi = parça sayısı × 5 dk (15–120), çözme = soru × 1,5 dk, tekrar +1/+4 gün. Bu katsayılar sana uyuyor mu? Ders sırası "çok soru çıkan önce" mi, müfredat sırası mı olsun?
 - Ağırlık (17): "süren/biten konu" = notun yılı (2030 ✓ / 2029 eski). Elle "bitti" işaretlemek ister misin?
