@@ -44,7 +44,7 @@ struct ContentView: View {
             switch state.section {
             case .cozum: solveUI
             case .harita: HeatmapView()
-            case .calisma: SectionPlaceholder(section: .calisma, items: ["Önce kendin çöz · hata türü · tekrar kutuları · istatistik · deneme"])
+            case .calisma: PracticeView()
             case .plan: PlanView()
             case .ders: LearnView()
             }
@@ -55,6 +55,8 @@ struct ContentView: View {
             if UserDefaults.standard.object(forKey: "openToday") as? Bool ?? true, state.hasTodayPlan() {
                 UserDefaults.standard.set(0, forKey: "planTab"); state.section = .plan
             }
+            // Test için: open --args -startSection ders (argüman alanı kalıcı değildir)
+            if let s = UserDefaults.standard.string(forKey: "startSection"), let sec = AppSection(rawValue: s) { state.section = sec }
             state.checkConnections()
             state.loadExams()
         }

@@ -48,14 +48,15 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 - Ders kartı (19) modelsiz: karşılaştırma tablosu yok (yalnızca "sorularda yarışan şıklar"); öğrenme hedefi notta bölüm yoksa başlık sezgisi. Kısaltma açılımı bazen fazladan kelime alıyor. → Neon ile "tam kart" yeterli mi, her ders için toplu üretilsin mi?
 - Bilgi kartı (20) modelsiz boşluk seçimi: sorularda geçen en ayırt edici terim / birimli sayı. Kalite denetimi gerekli (Gemini İstek olabilir).
 - Beni sına (22) modelsiz puan = anahtar terim kapsaması; anlamı ölçmez. Neon değerlendirmesi düğmede.
+- Soru çalışması: şık ayrıştırma (küçük harf "a)" desteğiyle) M1 %98, M2 %86, M3 %88, M4 %93, M5 %95, M6 %85 (≥4 şık). Kalan ~%10 PDF'te gör'e düşüyor. Cevabı bilinmeyen sorularda "kendin işaretle". Deneme süresi soru başına 1,2 dk, ders payıyla orantılı seçim — doğru mu?
 - Bağlantılar (24): eşik 0.08 kosinüs; "önce oku" = önceki modül ya da aynı branşta önceki oturum. Doğruluğu ölçülmedi.
 
-## Yarın — Soru çalışması + deneme (bu gece yapılmayacak)
-- [ ] 11 Önce kendin çöz modu — şık seç, süre (isteğe bağlı), sonra çözüm.
-- [ ] 12 Hata türü — bilmiyordum / iki şık arasında / dikkatsizlik.
-- [ ] 13 Aralıklı tekrar — önce Leitner kutuları, sonra FSRS (sorular + bilgi kartları).
-- [ ] 14 İstatistik ekranı — ders/konu başarı yüzdesi, en zayıf konular.
-- [ ] 27 Deneme sınavı
+## Soru çalışması + deneme (kullanıcı isteğiyle bu gece temeli kuruldu; "Soru çalışması" sekmesi)
+- [x] 11 Önce kendin çöz modu — şık seç, süre (isteğe bağlı), sonra çözüm.
+- [x] 12 Hata türü — bilmiyordum / iki şık arasında / dikkatsizlik.
+- [x] 13 Aralıklı tekrar — önce Leitner kutuları, sonra FSRS (sorular + bilgi kartları). (Leitner yapıldı; FSRS sonra.)
+- [x] 14 İstatistik ekranı — ders/konu başarı yüzdesi, en zayıf konular.
+- [x] 27 Deneme sınavı
 
 ## En son aşama (bu gece yapılmayacak)
 - [ ] 21 Görsel kapatma kartları

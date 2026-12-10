@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from indexer import norm, toks
 
 SENT_SPLIT = re.compile(r"(?<=[.!?;])\s+|\n(?=[•\-–▪●○◦*]|\d+[.)]\s)|\s*[•▪●○◦]\s*")
-OPT_SPLIT = re.compile(r"(?:^|\n|\s)([A-E])\s?[\)\.]\s*")
+OPT_SPLIT = re.compile(r"(?:^|\n|\s)\(?([A-Ea-e])\s?[\)\.\-:]\s*")
 
 
 def options(text: str) -> tuple[str, dict[str, str]]:
@@ -22,6 +22,7 @@ def options(text: str) -> tuple[str, dict[str, str]]:
     parts = OPT_SPLIT.split(text or "")
     stem, opts, want = parts[0], {}, "A"
     for i in range(1, len(parts) - 1, 2):
+        parts[i] = parts[i].upper()
         if parts[i] != want:
             if not opts:
                 stem += parts[i] + ") " + parts[i + 1]

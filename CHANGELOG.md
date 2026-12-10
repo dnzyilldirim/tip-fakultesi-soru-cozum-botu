@@ -2,6 +2,9 @@
 
 ## Yayınlanmamış
 
+### Soru çalışması
+- Yeni "Soru çalışması" sekmesi: önce kendin çöz (şık seç, isteğe bağlı süre, A–E tuşları), hata türü, tekrar kutusu (Leitner), ders payına göre süreli deneme sınavı, istatistik (başarı, en zayıf dersler, son 14 gün). Plan zayıf dersleri öne alır.
+
 ### Ders öğrenme
 - Yeni "Ders öğrenme" sekmesi: ders kartı (hedefler, en çok çıkan 5 nokta, kısaltmalar, yarışan şıklar), bilgi kartları (aralıklı tekrar, Anki'ye aktarma), Beni sına, Okurken sor, dersler arası bağlantılar. Hepsi modelsiz; model yalnızca "Model ile…" düğmelerinde.
 

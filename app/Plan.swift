@@ -109,7 +109,14 @@ extension AppState {
             .compactMap { $0["ref"] as? String })
         DB.shared.exec("DELETE FROM plan WHERE donem = ? AND modul = ? AND done = 0", [donem, modul])
 
+        // Zayıf dersler öne (soru çalışmasındaki yanlış oranı ağırlığı en çok %50 artırır)
+        var wrong: [String: Double] = [:]
+        for r in DB.shared.query("""
+            SELECT m.note_id AS id, AVG(1.0 - a.correct) AS w FROM attempts a JOIN mappings m ON m.qid = a.qid
+            WHERE a.correct IS NOT NULL GROUP BY m.note_id HAVING COUNT(*) >= 3
+            """) { if let id = r["id"] as? String { wrong[id] = r["w"] as? Double ?? 0 } }
         let lessons = lessonWeights().filter { !doneReads.contains($0.id) }
+            .sorted { Double($0.count) * (1 + 0.5 * (wrong[$0.id] ?? 0)) > Double($1.count) * (1 + 0.5 * (wrong[$1.id] ?? 0)) }
         guard !lessons.isEmpty else { studyVersion += 1; return "Planlanacak ders yok (indeks boş ya da hepsi okundu)." }
         func readMin(_ l: LessonWeight) -> Int { min(120, max(15, l.chunks * 5)) }
         func solveMin(_ l: LessonWeight) -> Int { l.count == 0 ? 0 : max(10, Int(Double(l.count) * 1.5)) }
@@ -313,7 +320,7 @@ struct PlanEditor: View {
             }
             .padding(12)
             if !msg.isEmpty { Text(msg).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 6) }
-            Text("Nasıl hesaplanır: dersler ağırlık tablosundaki soru sayısına göre sıralanır (çok çıkan önce). Okuma süresi not uzunluğundan, çözme süresi soru başına 1,5 dk. Her ders okunduktan 1 ve 4 gün sonra tekrar. Süre yetmezse az soru çıkan dersler hızlı okumaya alınır. Son gün genel tekrar + deneme. İşaretlediğin maddeler yeniden oluşturmada korunur.")
+            Text("Nasıl hesaplanır: dersler ağırlık tablosundaki soru sayısına göre sıralanır (çok çıkan önce). Okuma süresi not uzunluğundan, çözme süresi soru başına 1,5 dk. Her ders okunduktan 1 ve 4 gün sonra tekrar. Soru çalışmasında yanlış oranı yüksek dersler öne alınır. Süre yetmezse az soru çıkan dersler hızlı okumaya alınır. Son gün genel tekrar + deneme. İşaretlediğin maddeler yeniden oluşturmada korunur.")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 8)
             Divider()
             List {
