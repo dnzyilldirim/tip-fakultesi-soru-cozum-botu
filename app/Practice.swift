@@ -476,6 +476,7 @@ struct StatsView: View {
         let maxD = max(1, days.map { $0["n"] as? Int ?? 0 }.max() ?? 1)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                Text("İstatistik").font(.largeTitle.weight(.bold))
                 HStack(spacing: 24) {
                     stat("\(total)", "çözülen")
                     stat(graded > 0 ? "%\(ok * 100 / graded)" : "—", "başarı")
@@ -503,8 +504,9 @@ struct StatsView: View {
                     ForEach(Array(rows.sorted { ($0["n"] as? Int ?? 0) > ($1["n"] as? Int ?? 0) }.enumerated()), id: \.offset) { _, r in row(r) }
                 }
             }
-            .padding(16).frame(maxWidth: 860, alignment: .leading)
+            .padding(.horizontal, 24).padding(.vertical, 18).frame(maxWidth: 860, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     func rate(_ r: [String: Any]) -> Double { Double(r["ok"] as? Int ?? 0) / Double(max(1, r["graded"] as? Int ?? 0)) }

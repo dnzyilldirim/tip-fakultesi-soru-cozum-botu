@@ -36,7 +36,7 @@ extension AppState {
 
     /// Modülün sınav yılları (yıl adı 4 haneli olanlar)
     func moduleYears() -> [String] {
-        DB.shared.query("SELECT DISTINCT exam_year AS y FROM questions WHERE donem = ? AND modul = ? AND COALESCE(multi, 0) = 0 AND exam_year GLOB '20[0-9][0-9]' ORDER BY 1",
+        DB.shared.query("SELECT DISTINCT exam_year AS y FROM solid WHERE donem = ? AND modul = ? ORDER BY 1",
                         [donem, modul]).compactMap { $0["y"] as? String }
     }
 
@@ -285,6 +285,7 @@ struct PlanEditor: View {
         let items = state.planItems()
         let byDay = Dictionary(grouping: items, by: \.day)
         VStack(alignment: .leading, spacing: 0) {
+            PaneTitle(title: "Plan", subtitle: items.isEmpty ? "" : "\(items.filter(\.done).count)/\(items.count) madde") { EmptyView() }
             HStack(spacing: 14) {
                 DatePicker("Sınav tarihi", selection: $examDate, displayedComponents: .date).frame(width: 230)
                 Stepper("Günlük: \(dailyMinutes) dk", value: $dailyMinutes, in: 30...720, step: 30).frame(width: 180)
@@ -295,10 +296,10 @@ struct PlanEditor: View {
                 Toggle("Açılışta Bugün", isOn: $openToday).toggleStyle(.checkbox)
                 Spacer()
             }
-            .padding(12)
-            if !msg.isEmpty { Text(msg).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 6) }
+            .padding(.horizontal, 20).padding(.bottom, 6)
+            if !msg.isEmpty { Text(msg).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 6) }
             Text("Nasıl hesaplanır: önce çok soru çıkan branş, branş içinde ders sırası (s1, s2…). Okuma süresi not uzunluğundan, çözme süresi soru başına 1,5 dk. Her ders okunduktan 1 ve 4 gün sonra tekrar. Süre yetmezse az soru çıkan dersler hızlı okumaya alınır. Son gün genel tekrar + deneme. İşaretlediğin maddeler yeniden oluşturmada korunur.")
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 8)
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 8)
             Divider()
             List {
                 ForEach(byDay.keys.sorted(), id: \.self) { d in
@@ -342,8 +343,9 @@ struct WeightTable: View {
         let branches = Dictionary(grouping: rows, by: \.branch).map { ($0.key, $0.value.reduce(0) { $0 + $1.count }) }.sorted { $0.1 > $1.1 }
         let total = max(1, branches.reduce(0) { $0 + $1.1 })
         VStack(alignment: .leading, spacing: 0) {
+            PaneTitle(title: "Ağırlık", subtitle: "\(years.count) yıl · \(rows.reduce(0) { $0 + $1.count }) soru") { EmptyView() }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Hangi ders sınavda ne kadar yer tutuyor? Sınav yılları: \(years.joined(separator: ", ")) (\(years.count) yıl). Aynı soru farklı yıllarda çıktıysa bir kez sayılır. Final/Büt'teki başka modül soruları ve notta karşılığı olmayanlar sayılmaz.")
+                Text("Hangi ders sınavda ne kadar yer tutuyor? Sınav yılları: \(years.joined(separator: ", ")) (\(years.count) yıl). Aynı soru bir kez sayılır; final/büt, 160+ soruluk derlemeler ve belirsiz eşlemeler sayılmaz.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     ForEach(branches.prefix(8), id: \.0) { b in
@@ -352,7 +354,7 @@ struct WeightTable: View {
                             .background(heat(Double(b.1) / Double(branches.first?.1 ?? 1)).opacity(0.35), in: Capsule())
                     }
                 }
-            }.padding(10)
+            }.padding(.horizontal, 20).padding(.bottom, 10)
             Divider()
             Table(rows, sortOrder: $sort) {
                 TableColumn("Ders", value: \.lesson) { r in
