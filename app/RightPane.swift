@@ -315,7 +315,7 @@ struct BatchButton: View {
             HStack(spacing: 3) {
                 Text("\(state.batchDone)/\(state.batchTotal)").font(.system(size: 10, weight: .medium).monospacedDigit())
                 Button { state.stopBatch() } label: { Image(systemName: "stop.fill").font(.system(size: 8)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Kuyruğu durdur (süren çözümler tamamlanır)")
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Durdur: kuyruk boşalır, süren çözümler kesilir")
             }
         } else if case .exam(let f)? = state.activeTab?.kind, f.id == examID {
             Button { state.solveAll(f) } label: {

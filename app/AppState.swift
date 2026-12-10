@@ -830,6 +830,8 @@ final class AppState: ObservableObject {
     @Published var batchDone = 0
     private var batchQueue: [(Question, ExamFile)] = []
     private var batchActive = 0
+    private var batchProcs: [String: Process] = [:]
+    private var cancelledKeys = Set<String>()
 
     func solveAll(_ exam: ExamFile) {
         guard batchExam == nil, let tab = tabs.first(where: { $0.kind == .exam(exam) })?.id,
@@ -841,12 +843,28 @@ final class AppState: ObservableObject {
         for _ in 0..<2 { pumpBatch() }
     }
 
+    /// Durdur: kuyruk boşalır ve süren çözümler de kesilir (Python + model alt süreçleri); yarım çözüm kaydedilmez
     func stopBatch() {
         batchQueue = []
-        if batchActive == 0 { batchExam = nil }
+        for (key, p) in batchProcs {
+            cancelledKeys.insert(key)
+            Self.killTree(p)
+        }
+        batchProcs = [:]
+        batchExam = nil
+    }
+
+    static func killTree(_ p: Process) {
+        guard p.isRunning else { return }
+        let k = Process()
+        k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        k.arguments = ["-TERM", "-P", "\(p.processIdentifier)"]   // önce model CLI alt süreçleri
+        try? k.run(); k.waitUntilExit()
+        p.terminate()
     }
 
     private func pumpBatch() {
+        guard batchExam != nil else { return }   // durduruldu
         guard !batchQueue.isEmpty else { if batchActive == 0 { batchExam = nil }; return }
         let (q, ex) = batchQueue.removeFirst()
         let key = "\(ex.id)_\(q.index)"
@@ -878,7 +896,7 @@ final class AppState: ObservableObject {
         inflight[key] = InFlight()
         var failed = false
 
-        Backend.run(["solve"], input: req, onEvent: { [weak self] e in
+        let proc = Backend.run(["solve"], input: req, onEvent: { [weak self] e in
             guard let self, var f = self.inflight[key] else { return }
             let live = self.currentKey == key
             switch e["type"] as? String {
@@ -910,13 +928,17 @@ final class AppState: ObservableObject {
         }, onExit: { [weak self] in
             guard let self else { return }
             self.inflight[key] = nil
-            onFinish?()
+            self.batchProcs[key] = nil
+            let cancelled = self.cancelledKeys.remove(key) != nil
+            if cancelled { self.batchActive = max(0, self.batchActive - 1) } else { onFinish?() }
             if self.currentKey == key {
                 self.solving = false
+                if cancelled { self.solutionStatus = "Durduruldu" }
                 // Ekrandaki soru bittiyse sıradakini önceden çöz
-                if !failed { self.prefetch(after: q, in: exam) }
+                if !failed && !cancelled { self.prefetch(after: q, in: exam) }
             }
         })
+        if onFinish != nil { batchProcs[key] = proc }
     }
 
     private func loadSolvedIndex() {
