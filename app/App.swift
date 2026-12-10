@@ -46,7 +46,7 @@ struct ContentView: View {
             case .harita: HeatmapView()
             case .calisma: SectionPlaceholder(section: .calisma, items: ["Önce kendin çöz · hata türü · tekrar kutuları · istatistik · deneme"])
             case .plan: PlanView()
-            case .ders: SectionPlaceholder(section: .ders, items: ["Ders kartı · bilgi kartları · Beni sına · okurken sor"])
+            case .ders: LearnView()
             }
         }
         .onAppear {

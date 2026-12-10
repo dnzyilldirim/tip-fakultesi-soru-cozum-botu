@@ -2,6 +2,9 @@
 
 ## Yayınlanmamış
 
+### Ders öğrenme
+- Yeni "Ders öğrenme" sekmesi: ders kartı (hedefler, en çok çıkan 5 nokta, kısaltmalar, yarışan şıklar), bilgi kartları (aralıklı tekrar, Anki'ye aktarma), Beni sına, Okurken sor, dersler arası bağlantılar. Hepsi modelsiz; model yalnızca "Model ile…" düğmelerinde.
+
 ### Çalışma planı
 - Yeni "Çalışma planı" sekmesi: Bugün ekranı (açılışta günün planı), sınav tarihine göre otomatik plan, ders ağırlık tablosu (soru sayısı, yıllık ortalama, pay, eğilim, not yılı).
 

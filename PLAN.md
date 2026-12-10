@@ -28,11 +28,11 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 - [x] 26 "Bugün" ana ekranı — açılışta günün planı.
 
 ## Ders öğrenme
-- [ ] 19 Ders kartı — sabit şablon: hedefler, karşılaştırma tabloları, en çok çıkan 5 nokta, kısaltmalar.
-- [ ] 20 Notlardan bilgi kartı — boşluk doldurma, aralıklı tekrar, Anki dışa aktarım.
-- [ ] 22 "Beni sına" — açık uçlu soru + nota göre değerlendirme.
-- [ ] 23 Okurken sor — not paragrafı seç → açıklama yanda.
-- [ ] 24 Dersler arası bağlantılar — ortak kavramlar, ön koşul önerileri.
+- [x] 19 Ders kartı — sabit şablon: hedefler, karşılaştırma tabloları, en çok çıkan 5 nokta, kısaltmalar.
+- [x] 20 Notlardan bilgi kartı — boşluk doldurma, aralıklı tekrar, Anki dışa aktarım.
+- [x] 22 "Beni sına" — açık uçlu soru + nota göre değerlendirme.
+- [x] 23 Okurken sor — not paragrafı seç → açıklama yanda.
+- [x] 24 Dersler arası bağlantılar — ortak kavramlar, ön koşul önerileri.
 
 ## Sabah — Neon ile kusursuzlaştırma (kullanıcı isteği, 11 Ara)
 Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçirilecek. Hedef: **tüm oranlar %90 üstü.**
@@ -44,6 +44,11 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 ### Sabah sorulacaklar (düşük kalanlar / kullanıcı kararı gerekenler)
 - Plan (25): okuma süresi = parça sayısı × 5 dk (15–120), çözme = soru × 1,5 dk, tekrar +1/+4 gün. Bu katsayılar sana uyuyor mu? Ders sırası "çok soru çıkan önce" mi, müfredat sırası mı olsun?
 - Ağırlık (17): "süren/biten konu" = notun yılı (2030 ✓ / 2029 eski). Elle "bitti" işaretlemek ister misin?
+- Cevap anahtarı yalnızca M3'te var (1327 soru); M1/M2/M4/M5/M6'da 0. Ders kartının "doğru cevap olanlar" bölümü ve Beni sına'nın çıkmış soruları bu modüllerde boş → sabah: çözülmüş cevaplar mı kullanılsın, yoksa Gemini anahtar mı çıkarsın?
+- Ders kartı (19) modelsiz: karşılaştırma tablosu yok (yalnızca "sorularda yarışan şıklar"); öğrenme hedefi notta bölüm yoksa başlık sezgisi. Kısaltma açılımı bazen fazladan kelime alıyor. → Neon ile "tam kart" yeterli mi, her ders için toplu üretilsin mi?
+- Bilgi kartı (20) modelsiz boşluk seçimi: sorularda geçen en ayırt edici terim / birimli sayı. Kalite denetimi gerekli (Gemini İstek olabilir).
+- Beni sına (22) modelsiz puan = anahtar terim kapsaması; anlamı ölçmez. Neon değerlendirmesi düğmede.
+- Bağlantılar (24): eşik 0.08 kosinüs; "önce oku" = önceki modül ya da aynı branşta önceki oturum. Doğruluğu ölçülmedi.
 
 ## Yarın — Soru çalışması + deneme (bu gece yapılmayacak)
 - [ ] 11 Önce kendin çöz modu — şık seç, süre (isteğe bağlı), sonra çözüm.

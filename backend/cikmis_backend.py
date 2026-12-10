@@ -1408,6 +1408,55 @@ def cmd_notefile(req: dict):
     cmd_download(fid, fname)
 
 
+# ---------------------------------------------------------------------------
+# Ders öğrenme (19–24): modelsiz işler study.py'de; model yalnızca kullanıcı düğmeye basınca
+# ---------------------------------------------------------------------------
+
+def cmd_study(req: dict):
+    import study as ST
+    con = DBM.connect(CACHE)
+    op, d = req["op"], int(req.get("donem", 3))
+    nid = req.get("note_id")
+    if op == "card":
+        emit(type="card", data=ST.card(con, d, nid))
+    elif op == "make_cards":
+        emit(type="cards", **ST.make_cards(con, d, nid, int(req.get("limit", 40))))
+    elif op == "quiz":
+        emit(type="quiz", items=ST.quiz(con, d, nid))
+    elif op == "grade":
+        emit(type="grade", **ST.grade(con, d, nid, int(req["idx"]), req.get("answer", ""), req.get("terms") or []))
+    elif op == "paragraph":
+        emit(type="paragraph", **ST.paragraph(con, d, nid, int(req["idx"])))
+    elif op == "links":
+        emit(type="links", items=ST.links(con, d, int(req.get("modul", 0)), nid))
+    elif op in ("card_ai", "explain", "grade_ai"):
+        main = (req.get("participants") or [{"provider": "gemini", "model": GEMINI_MODEL}])[0]
+        emit(type="status", text="Model çalışıyor…")
+        if op == "card_ai":
+            text = "\n".join(t for _, _, t in ST.Ctx(con, d).chunks.get(nid, []))[:50000]
+            prompt = f"""Aşağıdaki ders notundan ("{req.get('lesson', '')}") sınava yönelik DERS KARTI hazırla. YALNIZCA bu metne dayan, uydurma.
+Markdown, şu 5 başlık sırayla: ### 1. Öğrenme hedefleri (4-6 madde) · ### 2. Karşılaştırma tabloları (en az 1 tablo; notta yan yana anlatılan ilaç/hastalık/mekanizmaları kıyasla) · ### 3. En çok çıkan 5 nokta (aşağıdaki çıkmış ipuçlarını kullan) · ### 4. Kısaltmalar · ### 5. Sık yapılan hatalar / tuzak şıklar.
+ÇIKMIŞLARDA EN ÇOK SORULAN YERLER (modelsiz analiz): {req.get('hints', '')}
+
+DERS NOTU:
+{text}"""
+        elif op == "explain":
+            prompt = f"""Tıp fakültesi öğrencisi ders notunda ("{req.get('lesson', '')}") şu paragrafı okuyor. {('Sorusu: ' + req['ask']) if req.get('ask') else 'Paragrafı sade Türkçeyle açıkla, mekanizmayı adım adım anlat, sınavda nasıl sorulabileceğini 1-2 cümleyle söyle.'}
+Önce paragrafın kendisine dayan; genel bilgi eklersen "(not dışı)" diye belirt. Kısa tut (en fazla 12 satır), Markdown.
+
+PARAGRAF:
+{req.get('text', '')[:4000]}"""
+        else:
+            prompt = f"""Öğrencinin açık uçlu cevabını ders notu paragrafına göre değerlendir. 0-100 puan ver, eksik/yanlış noktaları madde madde yaz, doğru kısa cevabı 2-3 cümleyle ver. Yalnızca paragrafa dayan. Markdown, kısa.
+SORU: {req.get('question', '')}
+BEKLENEN (çıkmış doğru şık ya da paragraf özü): {req.get('expected', '')}
+ÖĞRENCİ CEVABI: {req.get('answer', '')}
+PARAGRAF:
+{req.get('text', '')[:4000]}"""
+        emit(type="markdown", markdown=run_model(main, prompt))
+    emit(type="done")
+
+
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     try:
@@ -1431,6 +1480,8 @@ def main():
             cmd_groups(int(args[0]), int(args[1]))
         elif cmd == "download":
             cmd_download(args[0], args[1])
+        elif cmd == "study":
+            cmd_study(json.loads(sys.stdin.read()))
         elif cmd in ("solve", "summary", "notefile", "chat", "index"):
             req = json.loads(sys.stdin.read())
             {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,

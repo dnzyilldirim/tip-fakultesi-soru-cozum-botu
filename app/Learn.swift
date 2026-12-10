@@ -1,0 +1,553 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+// MARK: - Ders öğrenme sekmesi (19 ders kartı, 20 bilgi kartı, 22 Beni sına, 23 Okurken sor, 24 bağlantılar)
+// Modelsiz hesaplar backend/study.py'de; model yalnızca "Model ile…" düğmelerinde (görev modeli: özet).
+
+extension AppState {
+    /// study komutunu çalıştırır; tek olay türünü döndürür
+    func study(_ op: String, note: String?, _ extra: [String: Any] = [:], onEvent: @escaping ([String: Any]) -> Void) {
+        var req: [String: Any] = ["op": op, "donem": donem, "modul": modul]
+        if let n = note { req["note_id"] = n }
+        if ["card_ai", "explain", "grade_ai"].contains(op) { req["participants"] = taskPayload(.summary) }
+        req.merge(extra) { $1 }
+        Backend.run(["study"], input: req, onEvent: onEvent)
+    }
+
+    func meta(_ k: String) -> String? { DB.shared.query("SELECT v FROM meta WHERE k = ?", [k]).first?["v"] as? String }
+    func setMeta(_ k: String, _ v: String) { DB.shared.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", [k, v]) }
+
+    func openLearn(_ noteID: String, tab: Int) { learnNote = noteID; learnTab = tab; section = .ders }
+}
+
+struct LearnView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        let _ = state.indexVersion
+        let lessons = state.lessonWeights()
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("DERSLER · çıkmış soru sayısı").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                if lessons.isEmpty { Text("İndeks yok. Çözüm sekmesinde sol menüden modülü indeksle.").font(.callout).foregroundStyle(.secondary).padding(10) }
+                List(lessons, selection: $state.learnNote) { l in
+                    HStack {
+                        Text(l.lesson).font(.callout).lineLimit(2)
+                        Spacer()
+                        Text("\(l.count)").font(.callout.monospacedDigit()).foregroundStyle(l.count == 0 ? .secondary : .primary)
+                    }.tag(Optional(l.id))
+                }.listStyle(.plain)
+            }
+            .frame(width: 270)
+            Divider()
+            VStack(spacing: 0) {
+                Picker("", selection: $state.learnTab) {
+                    Text("Ders kartı").tag(0)
+                    Text("Bilgi kartları").tag(1)
+                    Text("Beni sına").tag(2)
+                    Text("Okurken sor").tag(3)
+                    Text("Bağlantılar").tag(4)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 620).padding(8)
+                Divider()
+                if let n = state.learnNote ?? lessons.first?.id {
+                    let name = lessons.first { $0.id == n }?.lesson ?? ""
+                    Group {
+                        switch state.learnTab {
+                        case 0: LessonCardView(noteID: n, lesson: name)
+                        case 1: FlashcardsView(noteID: n, lesson: name)
+                        case 2: QuizView(noteID: n, lesson: name)
+                        case 3: ReadAskView(noteID: n, lesson: name)
+                        default: LinksView(noteID: n)
+                        }
+                    }.id("\(n)-\(state.learnTab)")
+                } else { Spacer() }
+            }
+        }
+    }
+}
+
+private struct SectionTitle: View {
+    let text: String; var note: String = ""
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text).font(.headline)
+            if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
+        }.padding(.top, 6)
+    }
+}
+
+private struct Chips: View {
+    let items: [String]; var color: Color = .accentColor
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, s in
+                Text(s).font(.caption).lineLimit(2).padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+            }
+        }
+    }
+}
+
+// MARK: 19 Ders kartı
+
+struct LessonCardView: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+    let lesson: String
+    @State private var card: [String: Any]?
+    @State private var ai: String?
+    @State private var aiRunning = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(lesson).font(.title3.weight(.semibold)).lineLimit(2)
+                    Spacer()
+                    Button { state.openHeatmap(noteID: noteID); state.openNoteWithHeat(noteID, lesson: lesson, page: nil) } label: { Label("Notu aç", systemImage: "doc.richtext") }
+                    Button { runAI() } label: { Label(ai == nil ? "Model ile tam kart" : "Modelle yenile", systemImage: "sparkles") }
+                        .disabled(aiRunning).help("Karşılaştırma tablosu ve tuzak şıklar için model (görev modeli: özet). Bir kez üretilir, kaydedilir.")
+                    if aiRunning { ProgressView().controlSize(.small) }
+                }
+                if let c = card { modelless(c) } else { ProgressView().frame(maxWidth: .infinity) }
+                if let ai {
+                    Divider()
+                    SectionTitle(text: "Model ile ders kartı")
+                    MarkdownView(markdown: ai).frame(minHeight: 500)
+                }
+            }
+            .padding(16).frame(maxWidth: 900, alignment: .leading)
+        }
+        .onAppear {
+            ai = state.meta("cardai_\(noteID)")
+            state.study("card", note: noteID) { e in if e["type"] as? String == "card" { card = e["data"] as? [String: Any] } }
+        }
+    }
+
+    @ViewBuilder func modelless(_ c: [String: Any]) -> some View {
+        let objectives = c["objectives"] as? [String] ?? []
+        let heads = c["headings"] as? [String] ?? []
+        let top = c["top"] as? [[String: Any]] ?? []
+        let abbr = c["abbreviations"] as? [[String: String]] ?? []
+        let correct = c["correct"] as? [[String: Any]] ?? []
+        let rivals = c["rivals"] as? [String] ?? []
+        Text("Modelsiz kart: notun metni ve bu derse eşlenen \(c["questions"] as? Int ?? 0) çıkmış sorudan çıkarıldı.")
+            .font(.caption).foregroundStyle(.secondary)
+        SectionTitle(text: "1. Öğrenme hedefleri", note: objectives.isEmpty ? "notta hedef bölümü yok · konu başlıkları" : "nottan")
+        ForEach(Array((objectives.isEmpty ? heads : objectives).enumerated()), id: \.offset) { _, s in Text("• " + s).font(.callout) }
+        SectionTitle(text: "2. Karşılaştırma", note: "sorularda birbiriyle yarışan şıklar · tablo için \"Model ile tam kart\"")
+        if rivals.isEmpty { Text("Yeterli şık verisi yok.").font(.callout).foregroundStyle(.secondary) } else { Chips(items: rivals, color: .purple) }
+        SectionTitle(text: "3. En çok çıkan 5 nokta", note: "paragraf başına benzersiz soru")
+        ForEach(Array(top.enumerated()), id: \.offset) { i, t in TopPoint(i: i + 1, t: t, noteID: noteID, lesson: lesson) }
+        if top.isEmpty { Text("Bu derse eşlenmiş soru yok.").font(.callout).foregroundStyle(.secondary) }
+        SectionTitle(text: "4. Kısaltmalar", note: "nottaki \"ABC (açılım)\" kalıplarından")
+        if abbr.isEmpty { Text("Bulunamadı.").font(.callout).foregroundStyle(.secondary) }
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+            ForEach(Array(abbr.enumerated()), id: \.offset) { _, a in
+                GridRow { Text(a["abbr"] ?? "").font(.callout.monospaced().weight(.semibold)); Text(a["long"] ?? "").font(.callout) }
+            }
+        }
+        SectionTitle(text: "5. Çıkmışlarda doğru cevap olanlar", note: "cevap anahtarı ya da kayıtlı çözümden")
+        if correct.isEmpty { Text("Bu ders için cevabı bilinen soru yok (anahtar yok, çözülmemiş).").font(.callout).foregroundStyle(.secondary) }
+        ForEach(Array(correct.enumerated()), id: \.offset) { _, q in
+            VStack(alignment: .leading, spacing: 1) {
+                Text(q["stem"] as? String ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text("→ " + (q["answer"] as? String ?? "")).font(.callout.weight(.medium))
+            }
+        }
+        SectionTitle(text: "Anahtar terimler")
+        Chips(items: c["terms"] as? [String] ?? [])
+    }
+
+    func runAI() {
+        aiRunning = true
+        let hints = ((card?["top"] as? [[String: Any]]) ?? []).map { "\($0["text"] as? String ?? "") (\($0["count"] as? Int ?? 0) soru)" }.joined(separator: " | ")
+        state.study("card_ai", note: noteID, ["lesson": lesson, "hints": hints]) { e in
+            switch e["type"] as? String {
+            case "markdown": ai = e["markdown"] as? String; if let a = ai { state.setMeta("cardai_\(noteID)", a) }
+            case "error": ai = "⚠️ " + (e["text"] as? String ?? "hata")
+            case "done": aiRunning = false
+            default: break
+            }
+        }
+    }
+}
+
+private struct TopPoint: View {
+    @EnvironmentObject var state: AppState
+    let i: Int; let t: [String: Any]; let noteID: String; let lesson: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(i)").font(.callout.weight(.bold)).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t["text"] as? String ?? "").font(.callout).textSelection(.enabled)
+                HStack(spacing: 8) {
+                    Text("\(t["count"] as? Int ?? 0) soru").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    Text((t["years"] as? [String] ?? []).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                    Button("s. \(t["page"] as? Int ?? 0)") {
+                        state.openHeatmap(noteID: noteID); state.openNoteWithHeat(noteID, lesson: lesson, page: t["page"] as? Int)
+                    }.buttonStyle(.link).font(.caption)
+                }
+            }
+        }
+    }
+}
+
+// MARK: 20 Bilgi kartları (Leitner + Anki)
+
+struct Flashcard: Identifiable { let id: Int; let front: String; let back: String; let lesson: String; var box: Int; let due: Double }
+
+extension AppState {
+    static let leitnerDays: [Double] = [0, 1, 2, 4, 8, 16, 30]   // kutu → gün
+
+    func cards(note: String?, dueOnly: Bool) -> [Flashcard] {
+        var sql = "SELECT c.id, c.front, c.back, c.lesson, c.box, c.due FROM cards c"
+        var args: [Any?] = []
+        if let n = note { sql += " WHERE c.note_id = ?"; args.append(n) }
+        else { sql += " WHERE c.note_id IN (SELECT DISTINCT note_id FROM chunks WHERE donem = ? AND modul = ?)"; args += [donem, modul] }
+        if dueOnly { sql += " AND (c.due IS NULL OR c.due <= ?)"; args.append(Date().timeIntervalSince1970) }
+        return DB.shared.query(sql + " ORDER BY c.due, c.id", args).map {
+            Flashcard(id: $0["id"] as? Int ?? 0, front: $0["front"] as? String ?? "", back: $0["back"] as? String ?? "",
+                      lesson: $0["lesson"] as? String ?? "", box: $0["box"] as? Int ?? 1, due: $0["due"] as? Double ?? 0)
+        }
+    }
+
+    /// grade: 0 bilmedim (kutu 1, 10 dk sonra), 1 zor (kutu aynı, 1 gün), 2 bildim (kutu +1)
+    func review(_ c: Flashcard, grade: Int) {
+        let box = grade == 0 ? 1 : grade == 1 ? c.box : min(6, c.box + 1)
+        let days = grade == 0 ? 10.0 / 1440 : grade == 1 ? 1 : Self.leitnerDays[box]
+        DB.shared.exec("UPDATE cards SET box = ?, due = ? WHERE id = ?", [box, Date().timeIntervalSince1970 + days * 86400, c.id])
+        studyVersion += 1
+    }
+
+    /// Anki "Cloze" not türü: boşluk {{c1::…}}; ikinci alan ders adı
+    func exportAnki(_ list: [Flashcard]) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "bilgi-kartlari-d\(donem)m\(modul).txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let clean = { (s: String) in s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") }
+        var out = "#separator:tab\n#html:false\n#notetype:Cloze\n#tags column:3\n"
+        for c in list {
+            let text = clean(c.front).replacingOccurrences(of: "_____", with: "{{c1::\(clean(c.back))}}")
+            out += "\(text)\t\(clean(c.lesson))\tD\(donem)M\(modul)\n"
+        }
+        try? out.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+struct FlashcardsView: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+    let lesson: String
+    @State private var allModule = false
+    @State private var showBack = false
+    @State private var status = ""
+    @State private var busy = false
+
+    var body: some View {
+        let _ = state.studyVersion
+        let scope = allModule ? nil : noteID
+        let all = state.cards(note: scope, dueOnly: false)
+        let due = state.cards(note: scope, dueOnly: true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Picker("", selection: $allModule) { Text("Bu ders").tag(false); Text("Tüm modül").tag(true) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                Text("\(all.count) kart · \(due.count) tekrar bekliyor").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button { generate() } label: { Label("Bu dersten kart üret", systemImage: "wand.and.stars") }.disabled(busy)
+                    .help("Modelsiz: soru çıkmış paragraflardan, sorularda geçen ayırt edici terim ya da birimli sayı boşluk yapılır (en fazla 40)")
+                Button { state.exportAnki(all) } label: { Label("Anki'ye aktar", systemImage: "square.and.arrow.up") }.disabled(all.isEmpty)
+            }
+            if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary) }
+            Divider()
+            if let c = due.first {
+                VStack(spacing: 14) {
+                    Text("Kutu \(c.box) · \(c.lesson)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(showBack ? c.front.replacingOccurrences(of: "_____", with: "【\(c.back)】") : c.front)
+                        .font(.title3).multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 720)
+                    if showBack {
+                        HStack(spacing: 12) {
+                            Button("Bilmedim") { next(c, 0) }.keyboardShortcut("1", modifiers: [])
+                            Button("Zor") { next(c, 1) }.keyboardShortcut("2", modifiers: [])
+                            Button("Bildim") { next(c, 2) }.keyboardShortcut("3", modifiers: []).buttonStyle(.borderedProminent)
+                        }
+                        Text("1 · 2 · 3 tuşları. Bildim: kutu +1 (1→2→4→8→16→30 gün). Bilmedim: kutu 1, 10 dk sonra.").font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        Button("Cevabı göster") { showBack = true }.keyboardShortcut(.space, modifiers: []).buttonStyle(.borderedProminent)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 8) {
+                    Text(all.isEmpty ? "Henüz kart yok." : "Bugünlük tekrar bitti 🎉").font(.headline)
+                    Text(all.isEmpty ? "\"Bu dersten kart üret\" ile soru çıkmış paragraflardan boşluk doldurma kartları oluştur." :
+                            "Sonraki kart: \(Date(timeIntervalSince1970: all.map(\.due).min() ?? 0).formatted(date: .abbreviated, time: .shortened))")
+                        .font(.callout).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            DisclosureGroup("Tüm kartlar (\(all.count))") {
+                List(all) { c in
+                    HStack { Text(c.front).font(.caption).lineLimit(2); Spacer(); Text(c.back).font(.caption.weight(.semibold)); Text("k\(c.box)").font(.caption2).foregroundStyle(.secondary) }
+                        .contextMenu { Button("Sil") { DB.shared.exec("DELETE FROM cards WHERE id = ?", [c.id]); state.studyVersion += 1 } }
+                }.frame(height: 200)
+            }
+        }
+        .padding(14)
+    }
+
+    func next(_ c: Flashcard, _ g: Int) { state.review(c, grade: g); showBack = false }
+
+    func generate() {
+        busy = true; status = "Kartlar üretiliyor…"
+        state.study("make_cards", note: noteID) { e in
+            switch e["type"] as? String {
+            case "cards": status = "\(e["added"] as? Int ?? 0) yeni kart eklendi."
+            case "error": status = "⚠️ " + (e["text"] as? String ?? "")
+            case "done": busy = false; state.studyVersion += 1
+            default: break
+            }
+        }
+    }
+}
+
+// MARK: 22 Beni sına
+
+struct QuizView: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+    let lesson: String
+    @State private var items: [[String: Any]] = []
+    @State private var loaded = false
+    @State private var i = 0
+    @State private var answer = ""
+    @State private var result: [String: Any]?
+    @State private var ai: String?
+    @State private var aiRunning = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !loaded { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if items.isEmpty { Text("Bu ders için soru üretilemedi (eşlenmiş soru yok).").foregroundStyle(.secondary).padding() }
+            else {
+                let it = items[i]
+                HStack {
+                    Text("Soru \(i + 1)/\(items.count)").font(.caption.weight(.semibold))
+                    Text((it["kind"] as? String) == "cikmis" ? "çıkmış sorunun şıksız hâli \((it["year"] as? String).map { "· \($0)" } ?? "")" : "paragraftan")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Önceki") { go(-1) }.disabled(i == 0)
+                    Button("Sonraki") { go(1) }.disabled(i == items.count - 1)
+                }
+                Text(it["question"] as? String ?? "").font(.title3).textSelection(.enabled)
+                TextEditor(text: $answer).font(.body).frame(minHeight: 110).border(Color.secondary.opacity(0.3))
+                HStack {
+                    Button("Değerlendir") { grade(it) }.buttonStyle(.borderedProminent).disabled(answer.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { gradeAI(it) } label: { Label("Model ile değerlendir", systemImage: "sparkles") }.disabled(answer.isEmpty || aiRunning)
+                    if aiRunning { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Text("Modelsiz puan: beklenen anahtar terimlerin cevapta geçme oranı (%70) + paragrafla örtüşme (%30).").font(.caption2).foregroundStyle(.secondary)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let r = result { resultView(r, it) }
+                        if let ai { MarkdownView(markdown: ai).frame(minHeight: 260) }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .onAppear {
+            state.study("quiz", note: noteID) { e in
+                if e["type"] as? String == "quiz" { items = e["items"] as? [[String: Any]] ?? [] }
+                if e["type"] as? String == "done" { loaded = true }
+            }
+        }
+    }
+
+    @ViewBuilder func resultView(_ r: [String: Any], _ it: [String: Any]) -> some View {
+        let score = r["score"] as? Int ?? 0
+        HStack {
+            Text("%\(score)").font(.title.weight(.bold)).foregroundStyle(score >= 70 ? .green : score >= 40 ? .orange : .red)
+            VStack(alignment: .leading) {
+                if let h = r["hit"] as? [String], !h.isEmpty { Text("Değindiklerin: " + h.joined(separator: ", ")).font(.callout) }
+                if let m = r["miss"] as? [String], !m.isEmpty { Text("Eksik: " + m.joined(separator: ", ")).font(.callout).foregroundStyle(.orange) }
+            }
+        }
+        Text("Beklenen").font(.caption.weight(.semibold))
+        Text(it["expected"] as? String ?? "").font(.callout).textSelection(.enabled)
+        DisclosureGroup("Not paragrafı (s. \(it["page"] as? Int ?? 0))") {
+            Text(r["paragraph"] as? String ?? "").font(.callout).textSelection(.enabled)
+        }
+    }
+
+    func go(_ d: Int) { i += d; answer = ""; result = nil; ai = nil }
+
+    func grade(_ it: [String: Any]) {
+        state.study("grade", note: noteID, ["idx": it["idx"] ?? 0, "answer": answer, "terms": it["terms"] ?? []]) { e in
+            if e["type"] as? String == "grade" { result = e }
+        }
+    }
+
+    func gradeAI(_ it: [String: Any]) {
+        aiRunning = true
+        let para = result?["paragraph"] as? String ?? ""
+        state.study("grade_ai", note: noteID, ["question": it["question"] ?? "", "expected": it["expected"] ?? "", "answer": answer, "text": para]) { e in
+            switch e["type"] as? String {
+            case "markdown": ai = e["markdown"] as? String
+            case "error": ai = "⚠️ " + (e["text"] as? String ?? "")
+            case "done": aiRunning = false
+            default: break
+            }
+        }
+        if result == nil { grade(it) }
+    }
+}
+
+// MARK: 23 Okurken sor
+
+struct ReadAskView: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+    let lesson: String
+    @State private var sel: Int?
+    @State private var info: [String: Any]?
+    @State private var ask = ""
+    @State private var answer: String?
+    @State private var running = false
+
+    var body: some View {
+        let paras = state.paraHeat(noteID)
+        let maxN = max(1, paras.map(\.count).max() ?? 1)
+        HStack(spacing: 0) {
+            List(paras, selection: $sel) { p in
+                HStack(alignment: .top, spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).fill(p.count > 0 ? heat(Double(p.count) / Double(maxN)) : Color.secondary.opacity(0.15)).frame(width: 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.text.replacingOccurrences(of: "\n", with: " ")).font(.callout).lineLimit(4)
+                        Text("s. \(p.page)" + (p.count > 0 ? " · \(p.count) soru" : "")).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }.tag(Optional(p.id))
+            }
+            .listStyle(.plain).frame(minWidth: 320, idealWidth: 420)
+            Divider()
+            ScrollView {
+                if let s = sel, let p = paras.first(where: { $0.id == s }) { detail(p) }
+                else { Text("Soldan bir paragraf seç: soruları, terimleri, diğer derslerdeki karşılıkları ve açıklaması burada.").foregroundStyle(.secondary).padding() }
+            }
+            .frame(minWidth: 360)
+        }
+        .onChange(of: sel) { _, s in
+            info = nil; answer = nil; ask = ""
+            guard let s else { return }
+            state.study("paragraph", note: noteID, ["idx": s]) { e in if e["type"] as? String == "paragraph" { info = e } }
+        }
+    }
+
+    @ViewBuilder func detail(_ p: AppState.ParaHeat) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(p.text).font(.callout).textSelection(.enabled)
+            HStack {
+                TextField("Bu paragrafla ilgili sor (boş bırakırsan açıklar)…", text: $ask).textFieldStyle(.roundedBorder).onSubmit { explain(p) }
+                Button { explain(p) } label: { Label("Açıkla", systemImage: "sparkles") }.disabled(running)
+                if running { ProgressView().controlSize(.small) }
+            }
+            if let a = answer { MarkdownView(markdown: a).frame(minHeight: 220) }
+            if !p.qids.isEmpty {
+                Text("Bu paragraftan çıkan sorular (\(p.count))").font(.headline)
+                FlowChips(items: state.paraQuestions(p.qids)) { state.openRelated($0) }
+            }
+            if let i = info {
+                if let t = i["terms"] as? [String], !t.isEmpty { Text("Anahtar terimler").font(.headline); Chips(items: t) }
+                if let a = i["abbreviations"] as? [[String: String]], !a.isEmpty {
+                    Text("Kısaltmalar").font(.headline)
+                    ForEach(Array(a.enumerated()), id: \.offset) { _, x in Text("\(x["abbr"] ?? ""): \(x["long"] ?? "")").font(.callout) }
+                }
+                if let r = i["related"] as? [[String: Any]], !r.isEmpty {
+                    Text("Diğer derslerde aynı konu").font(.headline)
+                    ForEach(Array(r.enumerated()), id: \.offset) { _, x in
+                        Button { state.learnNote = x["note_id"] as? String } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("M\(x["modul"] as? Int ?? 0) · \(x["lesson"] as? String ?? "")").font(.caption.weight(.semibold))
+                                Text(x["text"] as? String ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(14)
+    }
+
+    func explain(_ p: AppState.ParaHeat) {
+        running = true; answer = nil
+        state.study("explain", note: noteID, ["lesson": lesson, "text": p.text, "ask": ask]) { e in
+            switch e["type"] as? String {
+            case "markdown": answer = e["markdown"] as? String
+            case "error": answer = "⚠️ " + (e["text"] as? String ?? "")
+            case "done": running = false
+            default: break
+            }
+        }
+    }
+}
+
+// MARK: 24 Dersler arası bağlantılar
+
+struct LinksView: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+    @State private var allModule = false
+    @State private var items: [[String: Any]]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("", selection: $allModule) { Text("Bu ders").tag(false); Text("Tüm modül").tag(true) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                Spacer()
+                Text("Benzerlik: iki dersin notlarındaki ayırt edici terimlerin örtüşmesi (tüm dönem). Önkoşul: daha önceki modül ya da aynı branşta daha önceki oturum.")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 460, alignment: .trailing)
+            }
+            if let items {
+                if items.isEmpty { Text("Belirgin bağlantı bulunamadı.").foregroundStyle(.secondary) }
+                List(Array(items.enumerated()), id: \.offset) { _, x in LinkRow(x: x, showSource: allModule) }
+            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .padding(12)
+        .onAppear(perform: load)
+        .onChange(of: allModule) { _, _ in load() }
+    }
+
+    func load() {
+        items = nil
+        state.study("links", note: allModule ? nil : noteID) { e in if e["type"] as? String == "links" { items = e["items"] as? [[String: Any]] ?? [] } }
+    }
+}
+
+private struct LinkRow: View {
+    @EnvironmentObject var state: AppState
+    let x: [String: Any]; let showSource: Bool
+    var body: some View {
+        let score = x["score"] as? Double ?? 0
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(heat(min(1, score * 2.5))).frame(width: 50 * min(1, score * 2.5) + 4, height: 6).padding(.top, 6)
+            VStack(alignment: .leading, spacing: 2) {
+                if showSource { Text(x["a_lesson"] as? String ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                HStack {
+                    if x["prereq"] as? Bool == true {
+                        Text("önce oku").font(.caption2.weight(.semibold)).padding(.horizontal, 5).background(.orange.opacity(0.25), in: Capsule())
+                    }
+                    Text("M\(x["b_modul"] as? Int ?? 0) · \(x["b_lesson"] as? String ?? "")").font(.callout).lineLimit(1)
+                }
+                Text("Ortak: " + (x["shared"] as? [String] ?? []).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Aç") { state.learnNote = x["b"] as? String; state.learnTab = 0 }.controlSize(.small)
+        }
+    }
+}
