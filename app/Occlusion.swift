@@ -148,24 +148,43 @@ struct OcclusionEditor: View {
 struct OcclusionReview: View {
     let card: Flashcard
     let revealed: Bool
+    /// Sırayla sor: hepsi gizli, aktif kutu mavi çerçeveli; tıklayınca açılır, sıradakine geçilir.
+    @AppStorage("occSequential") private var sequential = false
+    @State private var step = 0
     var body: some View {
         let f = try? JSONDecoder().decode(OccFront.self, from: Data(card.front.utf8))
         if let f, let img = NotePDF.image(card.back, page: f.page) {
-            GeometryReader { g in
-                let k = min(g.size.width / max(1, img.size.width), g.size.height / max(1, img.size.height))
-                let s = CGSize(width: img.size.width * k, height: img.size.height * k)
-                ZStack(alignment: .topLeading) {
-                    Image(nsImage: img).resizable().frame(width: s.width, height: s.height)
-                    ForEach(Array(f.rects.enumerated()), id: \.offset) { _, r in
-                        Rectangle().fill(revealed ? Color.clear : Color.orange)
-                            .overlay(Rectangle().stroke(Color.orange, lineWidth: 2))
-                            .frame(width: r[2] * s.width, height: r[3] * s.height)
-                            .offset(x: r[0] * s.width, y: r[1] * s.height)
+            VStack(spacing: 6) {
+                HStack {
+                    Toggle("Hepsini gizle, sırayla sor", isOn: $sequential).toggleStyle(.switch).controlSize(.small)
+                    if sequential && !revealed {
+                        Text("\(min(step, f.rects.count))/\(f.rects.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button("Aç") { step += 1 }.controlSize(.small).keyboardShortcut(.rightArrow, modifiers: [])
+                            .disabled(step >= f.rects.count)
+                        Button("Baştan") { step = 0 }.controlSize(.small)
                     }
+                    Spacer()
                 }
-                .frame(width: s.width, height: s.height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { g in
+                    let k = min(g.size.width / max(1, img.size.width), g.size.height / max(1, img.size.height))
+                    let s = CGSize(width: img.size.width * k, height: img.size.height * k)
+                    ZStack(alignment: .topLeading) {
+                        Image(nsImage: img).resizable().frame(width: s.width, height: s.height)
+                        ForEach(Array(f.rects.enumerated()), id: \.offset) { i, r in
+                            let open = revealed || (sequential && i < step)
+                            let active = sequential && !revealed && i == step
+                            Rectangle().fill(open ? Color.clear : Color.orange)
+                                .overlay(Rectangle().stroke(active ? Color.blue : Color.orange, lineWidth: active ? 4 : 2))
+                                .frame(width: r[2] * s.width, height: r[3] * s.height)
+                                .offset(x: r[0] * s.width, y: r[1] * s.height)
+                                .onTapGesture { if active { step += 1 } }
+                        }
+                    }
+                    .frame(width: s.width, height: s.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            .onChange(of: card.id) { step = 0 }
         } else {
             Text("Görsel kartın sayfası açılamadı.").foregroundStyle(.secondary)
         }

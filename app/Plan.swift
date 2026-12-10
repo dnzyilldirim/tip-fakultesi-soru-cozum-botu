@@ -99,6 +99,28 @@ extension AppState {
         }
     }
 
+    /// Geciken (yapılmamış) maddeleri bugünden sınav gününe kadar en az yüklü günlere dağıtır; biten maddelere dokunmaz.
+    func redistributeLate() -> String {
+        let cal = Calendar.current, today = cal.startOfDay(for: Date())
+        let t = UserDefaults.standard.double(forKey: "examDate_\(planKey)")
+        let exam = t > 0 ? cal.startOfDay(for: Date(timeIntervalSince1970: t)) : today.addingTimeInterval(7 * 86400)
+        let todayS = AppState.day(today)
+        let late = planItems(to: todayS).filter { $0.day < todayS && !$0.done }
+        guard !late.isEmpty else { return "" }
+        var days: [String] = []
+        var d = today
+        while d < exam || days.isEmpty { days.append(AppState.day(d)); d = cal.date(byAdding: .day, value: 1, to: d)! }
+        var load = Dictionary(uniqueKeysWithValues: days.map { ($0, 0) })
+        for it in planItems(from: todayS) where !it.done && load[it.day] != nil { load[it.day]! += it.minutes }
+        for it in late.sorted(by: { $0.minutes > $1.minutes }) {
+            let best = days.min { (load[$0]!, $0) < (load[$1]!, $1) }!
+            load[best]! += it.minutes
+            DB.shared.exec("UPDATE plan SET day = ? WHERE id = ?", [best, it.id])
+        }
+        studyVersion += 1
+        return "\(late.count) madde \(days.count) güne dağıtıldı."
+    }
+
     func setDone(_ id: Int, _ done: Bool) {
         DB.shared.exec("UPDATE plan SET done = ? WHERE id = ?", [done ? 1 : 0, id])
         studyVersion += 1
@@ -266,6 +288,8 @@ struct TodayView: View {
                 DueStrip()
                 if !late.isEmpty {
                     RowGroup(title: "Geciken", tint: .orange) { ForEach(late) { PlanRow(item: $0) } }
+                    Button { _ = state.redistributeLate() } label: { Label("Kalan günlere yeniden dağıt", systemImage: "calendar.badge.clock") }
+                        .controlSize(.small).help("Yapılmamış geciken maddeler sınava kadar en boş günlere kaydırılır; bitenler korunur.")
                 }
                 if !now.isEmpty {
                     RowGroup(title: "Bugünün listesi", tint: .secondary) { ForEach(now) { PlanRow(item: $0) } }

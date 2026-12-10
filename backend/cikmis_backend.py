@@ -2129,6 +2129,24 @@ def cmd_study(req: dict):
         emit(type="card", data=ST.card(con, d, nid))
     elif op == "make_cards":
         emit(type="cards", **ST.make_cards(con, d, nid, int(req.get("limit", 40))))
+    elif op == "card_from_gap":
+        emit(type="status", text="Kart yazılıyor…")
+        prompt = f"""Tıp öğrencisinin açık uçlu cevabı değerlendirildi. Değerlendirmede EKSİK/YANLIŞ çıkan bilgileri 1-3 boşluk doldurma kartına çevir.
+Her kart tek bilgi; boşluk "____", cevap 1-4 kelime. Yalnızca JSON dizi yaz: [{{"on": "… ____ …", "arka": "cevap"}}]
+DERS: {req.get('lesson', '')}
+SORU: {req.get('question', '')}
+BEKLENEN: {req.get('expected', '')}
+ÖĞRENCİ CEVABI: {req.get('answer', '')}
+DEĞERLENDİRME: {req.get('review', '')[:3000]}"""
+        raw = rerank_call((req.get("participants") or [None])[0], prompt)
+        m = re.search(r"\[.*\]", raw, re.S)
+        items = json.loads(m.group(0)) if m else []
+        now = time.time()
+        rows = [(nid, req.get("lesson", ""), None, "ai", str(x.get("on", "")).strip(), str(x.get("arka", "")).strip(), 1, now, now)
+                for x in items if "____" in str(x.get("on", "")) and str(x.get("arka", "")).strip()]
+        con.executemany("INSERT INTO cards (note_id, lesson, chunk_id, kind, front, back, box, due, date) VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        con.commit()
+        emit(type="cards", added=len(rows))
     elif op == "make_cards_ai":
         emit(type="status", text="Model kartları yazıyor…")
         emit(type="cards", **make_cards_ai(con, ST, req))

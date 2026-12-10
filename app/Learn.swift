@@ -60,7 +60,7 @@ extension AppState {
             let sp = sourcePayload
             req["source"] = sp["source"]; req["notebook"] = sp["notebook"]
         }
-        if op == "make_cards_ai" { req["participants"] = taskPayload(.index) }   // Gemini API yoksa/yoğunsa yedek (Hydrogen)
+        if ["make_cards_ai", "card_from_gap"].contains(op) { req["participants"] = taskPayload(.index) }   // Gemini API yoksa/yoğunsa yedek (Hydrogen)
         req.merge(extra) { $1 }
         Backend.run(["study"], input: req, onEvent: onEvent)
     }
@@ -453,7 +453,22 @@ struct QuizView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if let r = result { resultView(r, it) }
-                        if let ai { MarkdownView(markdown: ai).frame(minHeight: 260) }
+                        if let ai {
+                            MarkdownView(markdown: ai).frame(minHeight: 260)
+                            // Eksik kalan bilgi doğrudan FSRS kuyruğuna
+                            let key = "gap:\(noteID):\(i)"
+                            HStack {
+                                Button {
+                                    let st = state
+                                    state.runJob(key, "card_from_gap", note: noteID, ["lesson": lesson, "question": it["question"] ?? "",
+                                        "expected": it["expected"] ?? "", "answer": answer, "review": ai]) { e in
+                                        if e["type"] as? String == "cards" { st.jobResult[key] = "\(e["added"] as? Int ?? 0) bilgi kartı eklendi (Bilgi kartları sekmesinde)." }
+                                    }
+                                } label: { Label("Eksik noktayı bilgi kartı yap", systemImage: "rectangle.stack.badge.plus") }
+                                    .disabled(state.jobs[key] != nil)
+                                if let st = state.jobs[key] ?? state.jobResult[key] { Text(st).font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
                     }
                 }
             }
