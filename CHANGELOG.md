@@ -1,6 +1,6 @@
 # Değişiklikler
 
-## Geliştirme (yerel)
+## 0.10.0 — 2026-12-10
 ### Düzeltilenler
 - Çalışma süresi sayacı: üst çubukta bugünkü süre ve hedef ilerlemesi; uygulama öndeyken sayar, 3 dk hareketsizlikte durur, hareketle sürer. İstatistik: günlük hedef, bu hafta hedefe ulaşılan gün, seri, son 14 gün (ders/soru/5'li çözüm dağılımı), derslere göre süre; ders ilerleme yüzdesi (not, ders kartı, bilgi kartları, sorular; ders başlığında da görünür); çıkmışlarda sınav başına incelenen, notuna bakılan, 5'li çözülen, kendin çözdüğün soru ve doğru oranı.
 - Liquid Glass arayüz: Çözüm/Çalışma ve ders sekmeleri kayan cam kapsül; Not ve görsel kart araçları yüzen cam çubukta; bilgi kartı ve soru düğmeleri cam; şıklarda dairesel rozet, üzerine gelince vurgu, yumuşak geçişler. Ders kartında "Sınav Mantığı" ve "Altın Kural" vurgu kartında, okuma kolonu 740 pt. Okuma yüzeyleri düz kalır; "Saydamlığı azalt" açıkken cam yerine düz yüzey.
@@ -21,7 +21,6 @@
 - Drive bağlanıp sorular indekslenince model aşamaları (ders seçimi, eski yıl notları, tekrar grupları) kendiliğinden çalışır; kartı olmayan ders açılınca kart kendiliğinden oluşur.
 - Ders kartı: örnek kartlardan çıkarılan biçim kuralları, kesin sayım satırı; modelin bulduğu yanlış eşlenmiş sorular otomatik doğru derse taşınıyor.
 
-## Yayınlanmamış
 
 ### Görsel kart ve sesli özet
 - Ders notu sayfasında etiketlerin üstüne kutu çizerek (ya da "Etiketleri bul" ile otomatik) görsel kapatma kartı; ders kartını Türkçe sesle dinleme.
