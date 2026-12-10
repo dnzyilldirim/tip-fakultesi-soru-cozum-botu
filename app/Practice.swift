@@ -78,11 +78,15 @@ extension AppState {
         DB.shared.exec("INSERT INTO attempts (qid, choice, correct, seconds, error_type, date, mode) VALUES (?,?,?,?,?,?,?)",
                        [q.id, choice, correct.map { $0 ? 1 : 0 }, seconds, error?.rawValue, Date().timeIntervalSince1970, mode])
         if let c = correct {
-            let box = (DB.shared.query("SELECT box FROM qreview WHERE qid = ?", [q.id]).first?["box"] as? Int) ?? 0
+            // FSRS: doğru = Bildim (iki şık arasında kaldıysa Zor), yanlış = Bilmedim (ertesi gün tekrar)
+            let r = DB.shared.query("SELECT box, stab, diff, last FROM qreview WHERE qid = ?", [q.id]).first ?? [:]
+            let box = r["box"] as? Int ?? 0
             let nb = c ? min(6, box + 1) : 1
-            let days = c ? Self.leitnerDays[nb] : 1
-            DB.shared.exec("INSERT OR REPLACE INTO qreview (qid, box, due, last) VALUES (?,?,?,?)",
-                           [q.id, nb, Date().timeIntervalSince1970 + days * 86400, Date().timeIntervalSince1970])
+            let prev = (r["stab"] as? Double).map { FSRS.State(stab: $0, diff: r["diff"] as? Double ?? 5, last: r["last"] as? Double ?? 0) }
+            let (st, due0) = FSRS.next(prev, grade: c ? (error == .ikiSik ? 2 : 3) : 1)
+            let due = c ? due0 : Date().timeIntervalSince1970 + 86400
+            DB.shared.exec("INSERT OR REPLACE INTO qreview (qid, box, due, last, stab, diff) VALUES (?,?,?,?,?,?)",
+                           [q.id, nb, due, st.last, st.stab, st.diff])
         }
         studyVersion += 1
     }

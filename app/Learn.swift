@@ -243,9 +243,12 @@ extension AppState {
 
     /// grade: 0 bilmedim (kutu 1, 10 dk sonra), 1 zor (kutu aynı, 1 gün), 2 bildim (kutu +1)
     func review(_ c: Flashcard, grade: Int) {
+        // FSRS: kararlılık/zorluk; kutu yalnızca gösterim için (1 = yeni/unutulan)
         let box = grade == 0 ? 1 : grade == 1 ? c.box : min(6, c.box + 1)
-        let days = grade == 0 ? 10.0 / 1440 : grade == 1 ? 1 : Self.leitnerDays[box]
-        DB.shared.exec("UPDATE cards SET box = ?, due = ? WHERE id = ?", [box, Date().timeIntervalSince1970 + days * 86400, c.id])
+        let r = DB.shared.query("SELECT stab, diff, last FROM cards WHERE id = ?", [c.id]).first ?? [:]
+        let prev = (r["stab"] as? Double).map { FSRS.State(stab: $0, diff: r["diff"] as? Double ?? 5, last: r["last"] as? Double ?? 0) }
+        let (st, due) = FSRS.next(prev, grade: grade + 1)
+        DB.shared.exec("UPDATE cards SET box = ?, due = ?, stab = ?, diff = ?, last = ? WHERE id = ?", [box, due, st.stab, st.diff, st.last, c.id])
         studyVersion += 1
     }
 
@@ -257,8 +260,8 @@ extension AppState {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let clean = { (s: String) in s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") }
         var out = "#separator:tab\n#html:false\n#notetype:Cloze\n#tags column:3\n"
-        for c in list where c.kind == "cloze" {
-            let text = clean(c.front).replacingOccurrences(of: "_____", with: "{{c1::\(clean(c.back))}}")
+        for c in list where c.kind == "cloze" || c.kind == "ai" {
+            let text = clean(c.front).replacingOccurrences(of: #"_{3,}"#, with: "{{c1::\(clean(c.back))}}", options: .regularExpression)
             out += "\(text)\t\(clean(c.lesson))\tD\(donem)M\(modul)\n"
         }
         try? out.write(to: url, atomically: true, encoding: .utf8)
@@ -421,7 +424,12 @@ struct QuizView: View {
 
     func grade(_ it: [String: Any]) {
         state.study("grade", note: noteID, ["idx": it["idx"] ?? 0, "answer": answer, "terms": it["terms"] ?? []]) { e in
-            if e["type"] as? String == "grade" { result = e }
+            if e["type"] as? String == "grade" {
+                result = e
+                // Model varsa anlam değerlendirmesi kendiliğinden (terim saymak anlamı ölçmez)
+                let can = !state.availableProviders.isEmpty || FileManager.default.fileExists(atPath: GeminiKeyRow.url.path)
+                if can, ai == nil, !aiRunning { gradeAI(it) }
+            }
         }
     }
 
