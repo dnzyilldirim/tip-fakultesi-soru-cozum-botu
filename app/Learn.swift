@@ -120,6 +120,22 @@ struct LessonCardView: View {
     }
 
     var compact = false     // soru çalışmasında yan panel
+    @AppStorage("examOnlyCard") private var examOnly = false
+
+    /// Sadece sınav modu: yalnızca 3 (Frekans/kalıplar), 4 (Tetikleyiciler) ve 5'teki "Altın Kural"
+    static func examOnly(_ md: String) -> String {
+        let parts = md.components(separatedBy: "\n### ")
+        var out: [String] = []
+        for (i, p0) in parts.enumerated() {
+            let p = i == 0 ? p0.replacingOccurrences(of: "### ", with: "", options: .anchored) : p0
+            if p.hasPrefix("3.") || p.hasPrefix("4.") { out.append("### " + p) }
+            if p.hasPrefix("5."), let r = p.range(of: "Altın Kural") {
+                let start = p[..<r.lowerBound].lastIndex(of: "\n") ?? p.startIndex
+                out.append("### Sınavın Altın Kuralı\n" + p[start...].trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        return out.isEmpty ? md : out.joined(separator: "\n\n")
+    }
 
     var body: some View {
         ScrollView {
@@ -128,6 +144,11 @@ struct LessonCardView: View {
                     if compact { Text(AppState.shortLesson(lesson)).font(.headline).lineLimit(2) }
                     Spacer()
                     if aiRunning { ProgressView().controlSize(.small); Text(aiStatus).font(.caption).foregroundStyle(.secondary) }
+                    if ai != nil {
+                        Toggle(isOn: $examOnly) { Label("Sadece sınav", systemImage: "bolt") }
+                            .toggleStyle(.button).controlSize(compact ? .small : .regular)
+                            .help("Hızlı tekrar: yalnızca çıkmış kalıpları, tetikleyici kelimeleri ve Altın Kural'ı göster")
+                    }
                     Button { runAI() } label: { Label(ai == nil ? "Kartı oluştur" : "Yenile", systemImage: "sparkles") }
                         .disabled(aiRunning).controlSize(compact ? .small : .regular)
                         .help("5 aşamalı ders kartı: NotebookLM ders notu + bu dersin çıkmışları → Opus. Bir kez üretilir, kaydedilir.")
@@ -139,7 +160,7 @@ struct LessonCardView: View {
                     }
                 }
                 if let ai {
-                    MarkdownView(markdown: ai, compact: compact).frame(minHeight: compact ? 420 : 560)
+                    MarkdownView(markdown: examOnly ? Self.examOnly(ai) : ai, compact: compact).frame(minHeight: compact ? 420 : 560)
                 } else if !aiRunning {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Bu ders için henüz kart yok.").font(.headline)
@@ -255,7 +276,30 @@ extension AppState {
     }
 
     /// grade: 0 bilmedim (kutu 1, 10 dk sonra), 1 zor (kutu aynı, 1 gün), 2 bildim (kutu +1)
+    /// FSRS önizleme: Bilmedim / Zor / Bildim için bir sonraki tekrar ("10dk", "3g" …)
+    func reviewPreview(_ c: Flashcard) -> [String] {
+        let r = DB.shared.query("SELECT stab, diff, last FROM cards WHERE id = ?", [c.id]).first ?? [:]
+        let prev = (r["stab"] as? Double).map { FSRS.State(stab: $0, diff: r["diff"] as? Double ?? 5, last: r["last"] as? Double ?? 0) }
+        let now = Date().timeIntervalSince1970
+        return (1...3).map { g in
+            let sec = FSRS.next(prev, grade: g, now: now).1 - now
+            return sec < 3600 ? "\(Int(sec / 60))dk" : sec < 86400 * 30 ? "\(Int((sec / 86400).rounded()))g" : "\(Int((sec / 86400 / 30).rounded()))ay"
+        }
+    }
+
+    /// Son tekrarı geri al (yanlış tuşlama)
+    func undoReview() {
+        guard let u = lastReview else { return }
+        DB.shared.exec("UPDATE cards SET box = ?, due = ?, stab = ?, diff = ?, last = ? WHERE id = ?", [u.box, u.due, u.stab, u.diff, u.last, u.id])
+        lastReview = nil
+        studyVersion += 1
+    }
+
     func review(_ c: Flashcard, grade: Int) {
+        if let o = DB.shared.query("SELECT box, due, stab, diff, last FROM cards WHERE id = ?", [c.id]).first {
+            lastReview = UndoReview(id: c.id, box: o["box"] as? Int ?? 1, due: o["due"] as? Double ?? 0,
+                                    stab: o["stab"] as? Double, diff: o["diff"] as? Double, last: o["last"] as? Double)
+        }
         // FSRS: kararlılık/zorluk; kutu yalnızca gösterim için (1 = yeni/unutulan)
         let box = grade == 0 ? 1 : grade == 1 ? c.box : min(6, c.box + 1)
         let r = DB.shared.query("SELECT stab, diff, last FROM cards WHERE id = ?", [c.id]).first ?? [:]
@@ -307,21 +351,33 @@ struct FlashcardsView: View {
             }
             if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary) }
             Divider()
+            if state.lastReview != nil {
+                Button("Son tekrarı geri al") { state.undoReview(); showBack = false }.keyboardShortcut("z", modifiers: .command)
+                    .controlSize(.small).buttonStyle(.borderless)
+            }
             if let c = due.first {
                 VStack(spacing: 14) {
                     Text("Kutu \(c.box) · \(c.lesson)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     if c.kind == "gorsel" { OcclusionReview(card: c, revealed: showBack).frame(maxWidth: 760, maxHeight: 520) }
                     else {
-                        Text(showBack ? c.front.replacingOccurrences(of: "_____", with: "【\(c.back)】") : c.front)
+                        Text(showBack ? c.front.replacingOccurrences(of: #"_{3,}"#, with: "【\(c.back)】", options: .regularExpression) : c.front)
                             .font(.title3).multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 720)
                     }
                     if showBack {
+                        let pv = state.reviewPreview(c)
                         HStack(spacing: 12) {
-                            Button("Bilmedim") { next(c, 0) }.keyboardShortcut("1", modifiers: [])
-                            Button("Zor") { next(c, 1) }.keyboardShortcut("2", modifiers: [])
-                            Button("Bildim") { next(c, 2) }.keyboardShortcut("3", modifiers: []).buttonStyle(.borderedProminent)
+                            ForEach(Array(["Bilmedim", "Zor", "Bildim"].enumerated()), id: \.offset) { g, t in
+                                VStack(spacing: 2) {
+                                    Text(pv[g]).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                    if g == 2 {
+                                        Button(t) { next(c, g) }.keyboardShortcut(KeyEquivalent(Character("\(g + 1)")), modifiers: []).buttonStyle(.borderedProminent)
+                                    } else {
+                                        Button(t) { next(c, g) }.keyboardShortcut(KeyEquivalent(Character("\(g + 1)")), modifiers: [])
+                                    }
+                                }
+                            }
                         }
-                        Text("1 · 2 · 3 tuşları. Bildim: kutu +1 (1→2→4→8→16→30 gün). Bilmedim: kutu 1, 10 dk sonra.").font(.caption2).foregroundStyle(.secondary)
+                        Text("1 · 2 · 3 tuşları; üstte bir sonraki tekrar (FSRS). ⌘Z: son tekrarı geri al.").font(.caption2).foregroundStyle(.secondary)
                     } else {
                         Button("Cevabı göster") { showBack = true }.keyboardShortcut(.space, modifiers: []).buttonStyle(.borderedProminent)
                     }

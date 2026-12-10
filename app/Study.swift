@@ -192,16 +192,21 @@ struct PaneTitle<Trailing: View>: View {
 }
 
 
-/// Ders notunu doğrudan okuma: PDF (soru çıkmış yerler işaretli) ya da düz metin
+/// Ders notunu doğrudan okuma: PDF (soru çıkmış yerler işaretli) ya da düz metin; ◀ ▶ ile soru çıkan yerler arasında gezinme
 struct NoteReader: View {
     @EnvironmentObject var state: AppState
     let noteID: String
     let lesson: String
     @State private var asText = false
+    @State private var hotIdx = -1
+    @State private var openQs: Int?
     @AppStorage("readerFontSize") private var fontSize = 15.0
     var body: some View {
         let name = DB.shared.query("SELECT note_name FROM chunks WHERE note_id = ? LIMIT 1", [noteID]).first?["note_name"] as? String ?? ""
         let isPDF = name.lowercased().hasSuffix(".pdf")
+        let paras = state.paraHeat(noteID)
+        // Soru çıkan yerler (metin sırasıyla); PDF'te sayfası bilinenler
+        let hot = paras.enumerated().filter { $0.element.count > 0 && (!isPDF || asText || $0.element.page > 0) }.map(\.offset)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if isPDF {
@@ -213,35 +218,64 @@ struct NoteReader: View {
                     Button { fontSize = min(24, fontSize + 1) } label: { Image(systemName: "textformat.size.larger") }.buttonStyle(.borderless)
                 }
                 Spacer()
-                if isPDF && !asText { Text("Turuncu: soru çıkmış yerler").font(.caption).foregroundStyle(.secondary) }
+                if !hot.isEmpty {
+                    Button { jump(-1, hot, paras, isPDF) } label: { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
+                        .keyboardShortcut(.leftArrow, modifiers: .command).help("Önceki soru çıkan yer (⌘←)")
+                    Text(hotIdx >= 0 ? "\(hotIdx + 1)/\(hot.count) soru çıkan yer" : "\(hot.count) soru çıkan yer")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.orange)
+                    Button { jump(1, hot, paras, isPDF) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless)
+                        .keyboardShortcut(.rightArrow, modifiers: .command).help("Sonraki soru çıkan yer (⌘→)")
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             Divider()
             if isPDF && !asText {
                 HeatPDF()
                     .onAppear { state.openNoteWithHeat(noteID, lesson: lesson, page: nil) }
-                    .onChange(of: noteID) { _, n in state.openNoteWithHeat(n, lesson: lesson, page: nil) }
+                    .onChange(of: noteID) { _, n in state.openNoteWithHeat(n, lesson: lesson, page: nil); hotIdx = -1 }
             } else {
-                ScrollView {
-                    let paras = state.paraHeat(noteID)
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(Array(paras.enumerated()), id: \.offset) { _, p in
-                            VStack(alignment: .leading, spacing: 4) {
-                                if p.page > 0 || p.count > 0 {
-                                    HStack(spacing: 6) {
-                                        if p.page > 0 { Text("s. \(p.page)").font(.caption2).foregroundStyle(.tertiary) }
-                                        if p.count > 0 { Text("\(p.count) soru").font(.caption2.weight(.semibold)).foregroundStyle(.orange) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(Array(paras.enumerated()), id: \.offset) { i, p in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if p.page > 0 || p.count > 0 {
+                                        HStack(spacing: 6) {
+                                            if p.page > 0 { Text("s. \(p.page)").font(.caption2).foregroundStyle(.tertiary) }
+                                            if p.count > 0 {
+                                                // Tıklayınca bu paragrafa bağlanan çıkmış sorular
+                                                Button { openQs = openQs == i ? nil : i } label: {
+                                                    Text("\(p.count) soru").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                                                }.buttonStyle(.plain).help("Bu paragraftan çıkan soruları göster")
+                                            }
+                                        }
+                                    }
+                                    Text(p.text).font(.system(size: fontSize)).lineSpacing(3).textSelection(.enabled)
+                                    if openQs == i {
+                                        FlowChips(items: state.paraQuestions(p.qids)) { r in state.openRelated(r) }
                                     }
                                 }
-                                Text(p.text).font(.system(size: fontSize)).lineSpacing(3).textSelection(.enabled)
+                                .padding(.leading, 8)
+                                .overlay(alignment: .leading) { if p.count > 0 { Rectangle().fill(Color.orange.opacity(hot.firstIndex(of: i) == hotIdx ? 1 : 0.6)).frame(width: 3) } }
+                                .id(i)
                             }
-                            .padding(.leading, 8)
-                            .overlay(alignment: .leading) { if p.count > 0 { Rectangle().fill(Color.orange.opacity(0.6)).frame(width: 3) } }
                         }
+                        .padding(20).frame(maxWidth: 820, alignment: .leading)
                     }
-                    .padding(20).frame(maxWidth: 820, alignment: .leading)
+                    .onChange(of: hotIdx) { _, k in
+                        if k >= 0, k < hot.count { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(hot[k], anchor: .top) } }
+                    }
                 }
             }
+        }
+    }
+
+    func jump(_ d: Int, _ hot: [Int], _ paras: [AppState.ParaHeat], _ isPDF: Bool) {
+        guard !hot.isEmpty else { return }
+        hotIdx = hotIdx < 0 ? (d > 0 ? 0 : hot.count - 1) : (hotIdx + d + hot.count) % hot.count
+        if isPDF && !asText {
+            let p = paras[hot[hotIdx]]
+            state.openNoteWithHeat(noteID, lesson: lesson, page: p.page)
         }
     }
 }

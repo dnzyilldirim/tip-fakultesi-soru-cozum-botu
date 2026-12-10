@@ -669,6 +669,8 @@ final class AppState: ObservableObject {
     // MARK: Otomatik derleme (arka plan)
     /// NotebookLM'de "D<d> M<m>" defteri olan ve hiç derlenmemiş modüller sırayla arka planda derlenir. Açılışta ve 30 dk'da bir bakılır.
     /// Süren uzun işler (ders kartı, bilgi kartı üretimi): görünümden bağımsız; sekme değişse de sürer. anahtar → durum
+    struct UndoReview { let id: Int; let box: Int; let due: Double; let stab: Double?; let diff: Double?; let last: Double? }
+    @Published var lastReview: UndoReview?
     @Published var jobs: [String: String] = [:]
     @Published var jobResult: [String: String] = [:]
     @Published var bgCompiling: [Int]?

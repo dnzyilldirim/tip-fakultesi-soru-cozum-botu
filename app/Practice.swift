@@ -262,6 +262,7 @@ struct QuestionCard: View {
     let onReveal: () -> Void
     let onNext: () -> Void
     @State private var err: ErrorType?
+    @State private var struck = Set<String>()   // elenen şıklar (üstü çizili)
 
     var body: some View {
         ScrollView {
@@ -280,31 +281,41 @@ struct QuestionCard: View {
                 if !revealed {
                     HStack {
                         Button("Cevabı göster") { onReveal(); err = nil }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [])
-                        Text("Şıkka tıkla ya da A–E tuşları").font(.caption).foregroundStyle(.secondary)
+                        Text("Şıkka tıkla ya da A–E · ele: sağ tık ya da ⌥A–E").font(.caption).foregroundStyle(.secondary)
                     }
                 } else { revealPanel }
             }
             .padding(.vertical, 4)
         }
         .background(keyHandlers)
+        .onChange(of: q.id) { _, _ in struck = [] }
     }
 
     var keyHandlers: some View {
         HStack {
             ForEach(["a", "b", "c", "d", "e"], id: \.self) { k in
                 Button("") { if !revealed { choice = k.uppercased() } }.keyboardShortcut(KeyEquivalent(Character(k)), modifiers: [])
+                // ⌥A–E: şıkkı ele / geri al
+                Button("") { toggleStrike(k.uppercased()) }.keyboardShortcut(KeyEquivalent(Character(k)), modifiers: .option)
             }
         }.opacity(0).frame(width: 0, height: 0)
+    }
+
+    func toggleStrike(_ l: String) {
+        guard !revealed else { return }
+        if struck.contains(l) { struck.remove(l) } else { struck.insert(l); if choice == l { choice = nil } }
     }
 
     func optionRow(_ o: (String, String)) -> some View {
         let isKey = revealed && q.key == o.0
         let isWrong = revealed && choice == o.0 && q.key != nil && q.key != o.0
-        return Button { if !revealed { choice = o.0 } } label: {
+        let out = struck.contains(o.0) && !isKey
+        return Button { if !revealed { choice = o.0; struck.remove(o.0) } } label: {
             HStack(alignment: .top, spacing: 8) {
                 Text(o.0).font(.callout.weight(.bold)).frame(width: 22, height: 22)
                     .background(choice == o.0 ? Color.accentColor.opacity(0.3) : Color.secondary.opacity(0.12), in: Circle())
                 Text(o.1).font(.body).multilineTextAlignment(.leading)
+                    .strikethrough(out).foregroundStyle(out ? .secondary : .primary)
                 Spacer()
                 if isKey { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 if isWrong { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
@@ -313,6 +324,7 @@ struct QuestionCard: View {
             .background(isKey ? Color.green.opacity(0.12) : isWrong ? Color.red.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .contextMenu { Button(struck.contains(o.0) ? "Elemeyi geri al" : "Şıkkı ele (⌥\(o.0))") { toggleStrike(o.0) } }
     }
 
     @ViewBuilder var revealPanel: some View {
