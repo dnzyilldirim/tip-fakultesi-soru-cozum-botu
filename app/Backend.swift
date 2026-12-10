@@ -28,6 +28,12 @@ enum Backend {
         env["CIKMIS_CACHE_NAME"] = AppState.cacheName
         env.merge(Self.profileEnv) { $1 }
         if AppState.isolated { for k in ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "GCLI_ACCESS_TOKEN", "OPENAI_API_KEY"] { env[k] = nil } }
+        // Finder'dan açılınca ~/.zshenv okunmaz: 1 yıllık Claude token'ı (claude setup-token) dosyadan yüklenir
+        else if env["CLAUDE_CODE_OAUTH_TOKEN"] == nil,
+                let t = try? String(contentsOfFile: NSHomeDirectory() + "/.claude/.oauth_token", encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = t
+        }
         env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["PYTHONUNBUFFERED"] = "1"
         p.environment = env

@@ -142,7 +142,8 @@ struct LessonPane: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(AppState.shortLesson(name)).font(.title3.weight(.semibold)).lineLimit(1).help(name)
-                    Text([w?.branch, w.map { "\($0.count) soru" }, w.flatMap { $0.years.isEmpty ? nil : $0.years.joined(separator: ", ") }]
+                    Text([w?.branch, w.map { "\($0.count) soru" + ($0.repeated > 0 ? " · \($0.repeated)'i birden çok yılda çıktı" : "") },
+                          w.flatMap { $0.years.isEmpty ? nil : $0.years.joined(separator: ", ") }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }

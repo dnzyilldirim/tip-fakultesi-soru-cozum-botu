@@ -44,16 +44,17 @@ extension AppState {
 
     /// Modülün çalışılabilir soruları (aynı soru bir kez; başka modül/notta karşılığı yok olanlar hariç)
     func practicePool(note: String? = nil) -> [PQ] {
+        // Isı haritasıyla aynı küme (solid): son 4 yıl, final/büt ve derlemeler yok, aynı soru bir kez
         var sql = """
             SELECT q.id, q.exam_id, q.exam_name, q.exam_year, q.q_index, q.text, q.answer_key, m.note_id, m.lesson,
-                   (SELECT s.answer FROM solutions s WHERE s.qid = q.id) AS sol
-            FROM questions q JOIN mappings m ON m.qid = q.id LEFT JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni'
-            WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = 0 AND m.method NOT IN ('disi', 'yok') AND length(q.text) > 30
+                   (SELECT s.answer FROM solutions s WHERE s.qid = q.id) AS sol, m.uq
+            FROM solid m JOIN questions q ON q.id = m.qid
+            WHERE m.donem = ? AND m.modul = ? AND length(q.text) > 30
             """
         var args: [Any?] = [donem, modul]
         if let n = note { sql += " AND m.note_id = ?"; args.append(n) }
         var seen = Set<String>()
-        return DB.shared.query(sql + " GROUP BY COALESCE(g.gid, q.text_hash) ORDER BY q.exam_year DESC, q.exam_id, q.q_index", args).compactMap { r in
+        return DB.shared.query(sql + " GROUP BY m.uq ORDER BY q.exam_year DESC, q.exam_id, q.q_index", args).compactMap { r in
             let id = r["id"] as? String ?? ""
             guard seen.insert(id).inserted else { return nil }
             let (stem, opts) = Self.splitOptions(r["text"] as? String ?? "")
@@ -174,9 +175,20 @@ struct SelfSolve: View {
                     Button("Baştan") { load() }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                QuestionCard(q: queue[i], choice: $choice, revealed: $revealed, selfMark: $selfMark,
-                             elapsed: timer ? now.timeIntervalSince(start) : nil,
-                             onReveal: reveal, onNext: next)
+                let q = queue[i]
+                let wrong = revealed && ((q.key != nil && choice != q.key) || selfMark == false)
+                HStack(alignment: .top, spacing: 0) {
+                    QuestionCard(q: q, choice: $choice, revealed: $revealed, selfMark: $selfMark,
+                                 elapsed: timer ? now.timeIntervalSince(start) : nil,
+                                 onReveal: reveal, onNext: next)
+                    if wrong, let n = q.noteID {
+                        Divider().padding(.horizontal, 10)
+                        LessonCardView(noteID: n, lesson: q.lesson, compact: true).id(n)
+                            .frame(minWidth: 380, idealWidth: 460, maxWidth: 520)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: wrong)
             }
         }
         .padding(14)

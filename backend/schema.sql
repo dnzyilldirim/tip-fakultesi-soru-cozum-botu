@@ -82,15 +82,16 @@ CREATE TABLE IF NOT EXISTS qgroups (qid TEXT, gid TEXT, kind TEXT, PRIMARY KEY (
 CREATE INDEX IF NOT EXISTS g_gid ON qgroups(gid);
 
 -- Güvenilir eşlemeler (ısı haritası, ağırlık, plan, öğrenme, çalışma bunu kullanır):
--- yalnızca son 4 yılın (en son sınav yılı − 3) tek sınav dosyaları (final/büt, toplu ve 160+ soruluk derlemeler hariç), model/Opus kararı ya da belirgin idf (ders farkı ≥ 1.15).
+-- yalnızca son 4 yılın (en son sınav yılı − 3) tek sınav dosyaları (final/büt, toplu, haftalık ve 160+ soruluk derlemeler hariç), model/Opus kararı ya da belirgin idf (ders farkı ≥ 1.15).
 -- uq: aynı soru farklı yıllarda/kopyalarda bir kez sayılsın diye tekrar grubu kimliği.
 DROP VIEW IF EXISTS solid;
 CREATE VIEW solid AS
 SELECT m.qid, m.note_id, m.chunk_idx, m.lesson, m.method, q.donem, q.modul, q.exam_id, q.exam_year, q.text,
        COALESCE(g.gid, q.text_hash, q.id) AS uq
 FROM mappings m JOIN questions q ON q.id = m.qid
-LEFT JOIN qgroups g ON g.qid = m.qid AND g.kind = 'ayni'
+LEFT JOIN qgroups g ON g.qid = m.qid AND g.kind = 'benzer'   -- aynı soru (yeniden yazılmış/şıkları karışık) bir kez
 WHERE m.note_id IS NOT NULL AND COALESCE(q.multi, 0) = 0 AND q.exam_year GLOB '20[0-9][0-9]'
   AND CAST(q.exam_year AS INTEGER) >= (SELECT CAST(MAX(exam_year) AS INTEGER) - 3 FROM questions WHERE exam_year GLOB '20[0-9][0-9]')   -- son 4 yıl
   AND q.exam_id IN (SELECT exam_id FROM questions GROUP BY exam_id HAVING COUNT(*) <= 160)   -- 160+ soruluk dosya = yıllar boyu derleme
+  AND lower(q.exam_name) NOT LIKE '%hafta%' AND q.exam_name NOT GLOB '*[Mm][0-9][Hh][0-9]*'   -- haftalık çıkmış derlemeleri (Hafta 1, D3M2H1…)
   AND (m.method IN ('opus', 'gemini', 'model') OR (m.method = 'idf' AND m.margin >= 1.15));

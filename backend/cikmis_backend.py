@@ -351,7 +351,38 @@ def cmd_reconnect(service: str):
             if m:
                 subprocess.run(["open", "-a", "Google Chrome", m.group(0)])
         p.wait()
+    elif service == "claude":
+        claude_login()
     cmd_check()
+
+
+def claude_login(timeout: int = 600):
+    """`claude auth login`'i sahte terminalde çalıştırır; giriş adresini tarayıcıda açar, girişin bitmesini bekler.
+    (Uygulama Terminal açmaz.)"""
+    import pty
+    import select
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execv(CLAUDE, [CLAUDE, "auth", "login", "--claudeai"])
+    buf, opened, t0 = "", False, time.time()
+    while time.time() - t0 < timeout:
+        if select.select([fd], [], [], 1)[0]:
+            try:
+                data = os.read(fd, 4096).decode(errors="ignore")
+            except OSError:
+                break
+            if not data:
+                break
+            buf += re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", data)
+            m = re.search(r"https://[^\s'\"]+", buf)
+            if m and not opened:
+                subprocess.run(["open", m.group(0)])
+                opened = True
+                emit(type="status", text="Tarayıcıda Claude girişini tamamla…")
+        if os.waitpid(pid, os.WNOHANG)[0]:
+            break
+    else:
+        os.kill(pid, 9)
 
 
 def cmd_modules(donem: int):
@@ -1141,7 +1172,7 @@ def split_stem(text: str) -> tuple[str, str]:
     return parts[0], (parts[1] if len(parts) > 1 else "")
 
 
-def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float = 0.15, rare_frac: float = 0.03) -> dict:
+def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float = 0.25, rare_frac: float = 0.03) -> dict:
     """Yıllar arası tekrar eden (ayni) ve benzer (benzer) soruları gruplar; model kullanmaz.
     ayni: kök+şık kelimeleri çok örtüşüyor (şıklar karışık da olsa). benzer: kök kelimeleri örtüşüyor ve aynı ders."""
     rows = DBM.rows(con, """SELECT q.id, q.text, q.text_hash, m.note_id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
@@ -1519,6 +1550,60 @@ def cmd_notefile(req: dict):
 # Ders öğrenme (19–24): modelsiz işler study.py'de; model yalnızca kullanıcı düğmeye basınca
 # ---------------------------------------------------------------------------
 
+CARD_NLM = """"{lesson}" dersi için YALNIZCA bu not defterindeki kaynaklara (ders notları, slaytlar, çıkmışlar) dayanarak yanıt ver:
+1) Dersin ana konuları ve temel mekanizmaları, madde madde (hocanın slaytlarındaki sıra ve terimlerle).
+2) Hocanın özellikle vurguladığı noktalar, sayısal değerler, sınıflamalar ve karşılaştırmalar (tablo varsa aynen aktar).
+3) Aşağıdaki çıkmış sorularda hangi bilgiler soruluyor; her biri için doğru cevabı destekleyen not bilgisi.
+ÇIKMIŞ SORULAR:
+{questions}"""
+
+CARD5 = """Sen tıp fakültesi komite hazırlığında uzman bir eğitimcisin. Aşağıdaki DERS için, öğrencinin çözüm ekranında kullandığı 5 aşamalı tekniğin ders düzeyine uyarlanmış hâliyle bir DERS KARTI yaz.
+Selamlaşma ya da giriş cümlesi yazma; doğrudan "### 1." başlığıyla başla. Markdown. Kısa, yoğun, sınav odaklı (en fazla ~1 sayfa).
+
+### 1. Dersin Özü ve Temel Mekanizmalar
+- 4-6 madde: dersin omurgası, hücresel/biyokimyasal/fizyopatolojik mekanizmalar.
+### 2. Sınav Mantığı (Hocanın Vurguları ve Çeldiriciler)
+- Hocanın altını çizdiği noktalar; sık karıştırılan kavram çiftleri ve sorularda çeldirici olarak kullanılan şıklar.
+### 3. Çıkmış Soru Frekansı ve Kalıplar
+- Bu dersten son yıllarda kaç soru geldiği (aşağıdaki listeye göre), hangi 2-4 kalıpla soruldu; banko derecesi (Kesin Banko / Yüksek / Orta).
+### 4. Çalışma Önceliği ve Tetikleyici Kelimeler
+- Önerilen çalışma süresi; soruyu 20-30 saniyede çözdüren anahtar kelimeler ve eşleştirmeler (ok ile: kelime → cevap).
+### 5. %80 Başarı Odaklı Hızlı Özet (High-Yield)
+- Mutlaka bir Markdown karşılaştırma tablosu ya da oklu akış şeması.
+- Sonunda 1-2 maddelik "Sınavın Altın Kuralı".
+
+{priority}
+
+DERS: {lesson}
+
+KÜRSÜ / DERS NOTU REFERANSI (NotebookLM):
+{reference}
+
+BU DERSTEN ÇIKMIŞ SORULAR (son 4 yıl, aynı soru bir kez; doğru cevap biliniyorsa yanında):
+{questions}"""
+
+
+def lesson_card_prompt(con, req: dict, ST) -> str:
+    """Ders kartı istemi: NotebookLM (yoksa Drive notu) referansı + dersin çıkmışları → 5 aşamalı ders kartı."""
+    d, nid, lesson = int(req.get("donem", 3)), req.get("note_id"), req.get("lesson", "")
+    ctx = ST.Ctx(con, d)
+    qs = ctx.questions(nid)
+    lines = []
+    for q in qs[:30]:
+        stem, opts = ST.options(q["text"])
+        ans = f" → Doğru: {q['key']}) {opts.get(q['key'], '')}" if q["key"] and q["key"] in opts else ""
+        lines.append(f"- [{q['year']}] {stem[:220]}" + (" | " + " ".join(f"{k}) {v[:40]}" for k, v in opts.items()) if opts else "") + ans)
+    qtext = "\n".join(lines) or "(bu derse eşlenmiş çıkmış soru yok)"
+    try:
+        reference, _ = get_reference({**req, "note_id": nid}, lesson, CARD_NLM.format(lesson=lesson, questions=qtext[:6000]))
+    except Exception as e:  # noqa: BLE001
+        log(f"NotebookLM referansı alınamadı: {e}")
+        reference = ""
+    if not reference.strip():
+        reference = "\n".join(ctx.clean(nid, t) for _, _, t in ctx.chunks.get(nid, []))[:40000]
+    return CARD5.format(priority=PRIORITY, lesson=lesson, reference=reference[:40000], questions=qtext)
+
+
 def cmd_study(req: dict):
     import study as ST
     con = DBM.connect(CACHE)
@@ -1540,13 +1625,7 @@ def cmd_study(req: dict):
         main = (req.get("participants") or [{"provider": "gemini", "model": GEMINI_MODEL}])[0]
         emit(type="status", text="Model çalışıyor…")
         if op == "card_ai":
-            text = "\n".join(t for _, _, t in ST.Ctx(con, d).chunks.get(nid, []))[:50000]
-            prompt = f"""Aşağıdaki ders notundan ("{req.get('lesson', '')}") sınava yönelik DERS KARTI hazırla. YALNIZCA bu metne dayan, uydurma.
-Markdown, şu 5 başlık sırayla: ### 1. Öğrenme hedefleri (4-6 madde) · ### 2. Karşılaştırma tabloları (en az 1 tablo; notta yan yana anlatılan ilaç/hastalık/mekanizmaları kıyasla) · ### 3. En çok çıkan 5 nokta (aşağıdaki çıkmış ipuçlarını kullan) · ### 4. Kısaltmalar · ### 5. Sık yapılan hatalar / tuzak şıklar.
-ÇIKMIŞLARDA EN ÇOK SORULAN YERLER (modelsiz analiz): {req.get('hints', '')}
-
-DERS NOTU:
-{text}"""
+            prompt = lesson_card_prompt(con, req, ST)
         elif op == "explain":
             prompt = f"""Tıp fakültesi öğrencisi ders notunda ("{req.get('lesson', '')}") şu paragrafı okuyor. {('Sorusu: ' + req['ask']) if req.get('ask') else 'Paragrafı sade Türkçeyle açıkla, mekanizmayı adım adım anlat, sınavda nasıl sorulabileceğini 1-2 cümleyle söyle.'}
 Önce paragrafın kendisine dayan; genel bilgi eklersen "(not dışı)" diye belirt. Kısa tut (en fazla 12 satır), Markdown.

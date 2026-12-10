@@ -968,7 +968,8 @@ final class AppState: ObservableObject {
     /// Notun paragrafları ve her birine eşlenen benzersiz soru sayısı
     func paraHeat(_ noteID: String) -> [ParaHeat] {
         let counts = DB.shared.query("""
-            SELECT chunk_idx AS idx, COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs, GROUP_CONCAT(qid) AS qids
+            SELECT chunk_idx AS idx, COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs, GROUP_CONCAT(qid) AS qids,
+                   COUNT(DISTINCT exam_year) AS ny
             FROM solid WHERE note_id = ? GROUP BY chunk_idx
             """, [noteID])
         var by: [Int: [String: Any]] = [:]
@@ -1206,6 +1207,10 @@ final class AppState: ObservableObject {
             Backend.run(["reconnect", s.rawValue], onEvent: handleCheckEvent) { [weak self] in
                 if self?.connections[.drive] == .ok { self?.loadModules(); self?.loadExams() }
             }
+        case .claude where !Self.isolated:
+            // Terminal yok: arka uç girişi başlatır, giriş sayfası tarayıcıda açılır, bitince bağlantı yenilenir
+            connections[.claude] = .checking
+            Backend.run(["reconnect", "claude"], onEvent: handleCheckEvent)
         case .claude:
             terminal(pre + "\(home)/.local/bin/claude auth login")
         case .gemini:

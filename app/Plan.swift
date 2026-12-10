@@ -11,6 +11,7 @@ struct LessonWeight: Identifiable {
     let share: Double       // modüldeki payı (0–1)
     let years: [String]
     let recent: Int         // son 2 sınav yılındaki benzersiz soru
+    var repeated = 0        // birden çok yılda çıkmış soru sayısı
     let chunks: Int         // not uzunluğu (parça)
     let noteYear: Int?      // 2030 = bu yılın notu var; 2029 = henüz eski not
     var trend: String {
@@ -46,7 +47,9 @@ extension AppState {
         let rlist = years.suffix(2).isEmpty ? "''" : years.suffix(2).map { "'\($0)'" }.joined(separator: ",")
         let rows = DB.shared.query("""
             SELECT note_id AS id, COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs,
-                   COUNT(DISTINCT CASE WHEN exam_year IN (\(rlist)) THEN uq END) AS r
+                   COUNT(DISTINCT CASE WHEN exam_year IN (\(rlist)) THEN uq END) AS r,
+                   (SELECT COUNT(*) FROM (SELECT s2.uq FROM solid s2 WHERE s2.note_id = solid.note_id
+                     GROUP BY s2.uq HAVING COUNT(DISTINCT s2.exam_year) > 1)) AS rep
             FROM solid WHERE donem = ? AND modul = ? GROUP BY note_id
             """, [donem, modul])
         var by: [String: [String: Any]] = [:]
@@ -62,7 +65,8 @@ extension AppState {
             return LessonWeight(id: id, lesson: lesson, branch: Self.branch(of: lesson), count: n, perYear: Double(n) / ny,
                                 share: Double(n) / total,
                                 years: (c?["yrs"] as? String ?? "").split(separator: ",").map(String.init).sorted(),
-                                recent: c?["r"] as? Int ?? 0, chunks: r["c"] as? Int ?? 0, noteYear: noteYear(id))
+                                recent: c?["r"] as? Int ?? 0, repeated: c?["rep"] as? Int ?? 0, chunks: r["c"] as? Int ?? 0,
+                                noteYear: noteYear(id))
         }.sorted { ($0.count, $1.lesson) > ($1.count, $0.lesson) }
     }
 
@@ -366,6 +370,10 @@ struct WeightTable: View {
                         Text(r.trend).foregroundStyle(r.trend == "↑" ? .green : .orange).help("Son 2 yılda beklenenden çok (↑) / az (↓)")
                     }
                 }.width(56)
+                TableColumn("Tekrar", value: \.repeated) { r in
+                    Text(r.repeated > 0 ? "\(r.repeated)" : "").monospacedDigit().foregroundStyle(.orange)
+                        .help("Birden çok yılda çıkmış soru sayısı (her biri soru sayısında 1 kez sayılır)")
+                }.width(50)
                 TableColumn("Yılda ort.", value: \.perYear) { r in Text(String(format: "%.1f", r.perYear)).monospacedDigit() }.width(64)
                 TableColumn("Pay", value: \.share) { r in
                     HStack(spacing: 4) {

@@ -38,7 +38,12 @@ extension AppState {
     func study(_ op: String, note: String?, _ extra: [String: Any] = [:], onEvent: @escaping ([String: Any]) -> Void) {
         var req: [String: Any] = ["op": op, "donem": donem, "modul": modul]
         if let n = note { req["note_id"] = n }
-        if ["card_ai", "explain", "grade_ai"].contains(op) { req["participants"] = taskPayload(.summary) }
+        // Model: yalnızca Opus (kullanıcı isteği). Ders kartı NotebookLM (yoksa Drive notu) referansıyla yazılır.
+        if ["card_ai", "explain", "grade_ai"].contains(op) {
+            req["participants"] = [["provider": "claude", "model": "opus", "effort": "low"]]
+            let sp = sourcePayload
+            req["source"] = sp["source"]; req["notebook"] = sp["notebook"]
+        }
         req.merge(extra) { $1 }
         Backend.run(["study"], input: req, onEvent: onEvent)
     }
@@ -80,6 +85,7 @@ struct LessonCardView: View {
     @State private var card: [String: Any]?
     @State private var ai: String?
     @State private var aiRunning = false
+    @State private var aiStatus = ""
     @ObservedObject private var speaker = Speaker.shared
 
     /// Sesli okuma metni: model kartı varsa o, yoksa modelsiz kartın hedefleri + en çok çıkan noktalar + kısaltmalar
@@ -96,33 +102,49 @@ struct LessonCardView: View {
         return parts.joined(separator: " ")
     }
 
+    var compact = false     // soru çalışmasında yan panel
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(lesson).font(.title3.weight(.semibold)).lineLimit(2)
+                HStack(spacing: 8) {
+                    if compact { Text(AppState.shortLesson(lesson)).font(.headline).lineLimit(2) }
                     Spacer()
-                    Button { state.openHeatmap(noteID: noteID); state.openNoteWithHeat(noteID, lesson: lesson, page: nil) } label: { Label("Notu aç", systemImage: "doc.richtext") }
-                    Button { Speaker.shared.toggle(spoken()) } label: {
-                        Label(speaker.speaking ? "Durdur" : "Sesli dinle", systemImage: speaker.speaking ? "stop.fill" : "speaker.wave.2")
-                    }.disabled(card == nil).help("Kartı Türkçe sesle okur (model kullanmaz). Hız: Ayarlar'daki konuşma hızı.")
-                    Button { runAI() } label: { Label(ai == nil ? "Model ile tam kart" : "Modelle yenile", systemImage: "sparkles") }
-                        .disabled(aiRunning).help("Karşılaştırma tablosu ve tuzak şıklar için model (görev modeli: özet). Bir kez üretilir, kaydedilir.")
-                    if aiRunning { ProgressView().controlSize(.small) }
+                    if aiRunning { ProgressView().controlSize(.small); Text(aiStatus).font(.caption).foregroundStyle(.secondary) }
+                    Button { runAI() } label: { Label(ai == nil ? "Kartı oluştur" : "Yenile", systemImage: "sparkles") }
+                        .disabled(aiRunning).controlSize(compact ? .small : .regular)
+                        .help("5 aşamalı ders kartı: NotebookLM ders notu + bu dersin çıkmışları → Opus. Bir kez üretilir, kaydedilir.")
+                    Button { Speaker.shared.toggle(spoken()) } label: { Image(systemName: speaker.speaking ? "stop.fill" : "speaker.wave.2") }
+                        .disabled(card == nil && ai == nil).help("Sesli dinle")
+                    if !compact {
+                        Button { state.openHeatmap(noteID: noteID); state.openNoteWithHeat(noteID, lesson: lesson, page: nil) } label: { Image(systemName: "doc.richtext") }
+                            .help("Notu ısı haritasıyla aç")
+                    }
                 }
-                if let c = card { modelless(c) } else { ProgressView().frame(maxWidth: .infinity) }
                 if let ai {
-                    Divider()
-                    SectionTitle(text: "Model ile ders kartı")
-                    MarkdownView(markdown: ai).frame(minHeight: 500)
+                    MarkdownView(markdown: ai, compact: compact).frame(minHeight: compact ? 420 : 560)
+                } else if !aiRunning {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Bu ders için henüz kart yok.").font(.headline)
+                        Text("\"Kartı oluştur\": ders notu (NotebookLM) ve bu dersin son 4 yıldaki çıkmışlarıyla, çözüm ekranındaki 5 aşamalı yapıda bir ders kartı yazılır.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                if let c = card, !compact {
+                    DisclosureGroup("Otomatik çıkarılanlar (modelsiz): en çok çıkan noktalar, kısaltmalar, terimler") {
+                        VStack(alignment: .leading, spacing: 8) { modelless(c) }.padding(.top, 6)
+                    }
+                    .font(.callout)
                 }
             }
-            .padding(16).frame(maxWidth: 900, alignment: .leading)
+            .padding(compact ? 12 : 20).frame(maxWidth: 920, alignment: .leading)
         }
         .onDisappear { if speaker.speaking { Speaker.shared.toggle("") } }
         .onAppear {
             ai = state.meta("cardai_\(noteID)")
-            state.study("card", note: noteID) { e in if e["type"] as? String == "card" { card = e["data"] as? [String: Any] } }
+            if !compact { state.study("card", note: noteID) { e in if e["type"] as? String == "card" { card = e["data"] as? [String: Any] } } }
         }
     }
 
@@ -166,6 +188,7 @@ struct LessonCardView: View {
         let hints = ((card?["top"] as? [[String: Any]]) ?? []).map { "\($0["text"] as? String ?? "") (\($0["count"] as? Int ?? 0) soru)" }.joined(separator: " | ")
         state.study("card_ai", note: noteID, ["lesson": lesson, "hints": hints]) { e in
             switch e["type"] as? String {
+            case "status": aiStatus = e["text"] as? String ?? ""
             case "markdown": ai = e["markdown"] as? String; if let a = ai { state.setMeta("cardai_\(noteID)", a) }
             case "error": ai = "⚠️ " + (e["text"] as? String ?? "hata")
             case "done": aiRunning = false
