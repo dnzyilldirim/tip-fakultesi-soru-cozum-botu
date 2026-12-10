@@ -21,6 +21,19 @@ URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:batchEmb
 RRF_K = 60
 
 
+def _ssl():
+    """macOS python'larında sistem sertifikası bulunmayabiliyor (CERTIFICATE_VERIFY_FAILED): certifi varsa onu kullan."""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # noqa: BLE001
+        return ssl.create_default_context()
+
+
+_CTX = None
+
+
 def api_key() -> str | None:
     k = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not k and KEY_FILE.exists():
@@ -42,6 +55,8 @@ def embed_texts(texts: list[str], task: str = "RETRIEVAL_DOCUMENT", batch: int =
     key = api_key()
     if not key:
         raise RuntimeError("Gemini API anahtarı yok")
+    global _CTX
+    _CTX = _CTX or _ssl()
     out: list[list[float]] = []
     for b in range(0, len(texts), batch):
         body = {"requests": [{"model": f"models/{MODEL}", "content": {"parts": [{"text": t[:6000] or " "}]},
@@ -50,7 +65,7 @@ def embed_texts(texts: list[str], task: str = "RETRIEVAL_DOCUMENT", batch: int =
                                      headers={"Content-Type": "application/json", "x-goog-api-key": key})
         for attempt in range(6):
             try:
-                with urllib.request.urlopen(req, timeout=120) as r:
+                with urllib.request.urlopen(req, timeout=120, context=_CTX) as r:
                     data = json.loads(r.read())
                 break
             except urllib.error.HTTPError as e:
