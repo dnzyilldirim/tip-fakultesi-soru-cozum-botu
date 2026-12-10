@@ -46,57 +46,7 @@ extension AppState {
     func meta(_ k: String) -> String? { DB.shared.query("SELECT v FROM meta WHERE k = ?", [k]).first?["v"] as? String }
     func setMeta(_ k: String, _ v: String) { DB.shared.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", [k, v]) }
 
-    func openLearn(_ noteID: String, tab: Int) { learnNote = noteID; learnTab = tab; section = .ders }
-}
-
-struct LearnView: View {
-    @EnvironmentObject var state: AppState
-
-    var body: some View {
-        let _ = state.indexVersion
-        let lessons = state.lessonWeights()
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("DERSLER · çıkmış soru sayısı").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                if lessons.isEmpty { Text("İndeks yok. Çözüm sekmesinde sol menüden modülü indeksle.").font(.callout).foregroundStyle(.secondary).padding(10) }
-                List(lessons, selection: $state.learnNote) { l in
-                    HStack {
-                        Text(l.lesson).font(.callout).lineLimit(2)
-                        Spacer()
-                        Text("\(l.count)").font(.callout.monospacedDigit()).foregroundStyle(l.count == 0 ? .secondary : .primary)
-                    }.tag(Optional(l.id))
-                }.listStyle(.plain)
-            }
-            .frame(width: 270)
-            Divider()
-            VStack(spacing: 0) {
-                Picker("", selection: $state.learnTab) {
-                    Text("Ders kartı").tag(0)
-                    Text("Bilgi kartları").tag(1)
-                    Text("Beni sına").tag(2)
-                    Text("Okurken sor").tag(3)
-                    Text("Bağlantılar").tag(4)
-                    Text("Görsel kart").tag(5)
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 720).padding(8)
-                Divider()
-                if let n = state.learnNote ?? lessons.first?.id {
-                    let name = lessons.first { $0.id == n }?.lesson ?? ""
-                    Group {
-                        switch state.learnTab {
-                        case 0: LessonCardView(noteID: n, lesson: name)
-                        case 1: FlashcardsView(noteID: n, lesson: name)
-                        case 2: QuizView(noteID: n, lesson: name)
-                        case 3: ReadAskView(noteID: n, lesson: name)
-                        case 4: LinksView(noteID: n)
-                        default: OcclusionEditor(noteID: n, lesson: name)
-                        }
-                    }.id("\(n)-\(state.learnTab)")
-                } else { Spacer() }
-            }
-        }
-    }
+    func openLearn(_ noteID: String, tab: LearnTab) { learnNote = noteID; learnTab = tab.rawValue; section = .ogren }
 }
 
 private struct SectionTitle: View {
@@ -600,7 +550,7 @@ private struct LinkRow: View {
                 Text("Ortak: " + (x["shared"] as? [String] ?? []).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Aç") { state.learnNote = x["b"] as? String; state.learnTab = 0 }.controlSize(.small)
+            Button("Aç") { state.learnNote = x["b"] as? String; state.learnTab = LearnTab.card.rawValue }.controlSize(.small)
         }
     }
 }

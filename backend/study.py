@@ -81,14 +81,14 @@ class Ctx:
 
     def questions(self, nid: str) -> list[dict]:
         rows = self.con.execute("""
-            SELECT q.id, q.text, q.answer_key, q.exam_year, q.exam_name, q.q_index, q.text_hash, m.chunk_idx,
+            SELECT q.id, q.text, q.answer_key, q.exam_year, q.exam_name, q.q_index, m.uq, m.chunk_idx,
                    (SELECT s.answer FROM solutions s WHERE s.qid = q.id) AS sol
-            FROM mappings m JOIN questions q ON q.id = m.qid
-            WHERE m.note_id = ? AND m.method NOT IN ('disi', 'yok')""", (nid,)).fetchall() if self._has_sol() else \
+            FROM solid m JOIN questions q ON q.id = m.qid
+            WHERE m.note_id = ?""", (nid,)).fetchall() if self._has_sol() else \
             self.con.execute("""
-            SELECT q.id, q.text, q.answer_key, q.exam_year, q.exam_name, q.q_index, q.text_hash, m.chunk_idx, NULL
-            FROM mappings m JOIN questions q ON q.id = m.qid
-            WHERE m.note_id = ? AND m.method NOT IN ('disi', 'yok')""", (nid,)).fetchall()
+            SELECT q.id, q.text, q.answer_key, q.exam_year, q.exam_name, q.q_index, m.uq, m.chunk_idx, NULL
+            FROM solid m JOIN questions q ON q.id = m.qid
+            WHERE m.note_id = ?""", (nid,)).fetchall()
         seen, out = set(), []
         for qid, text, key, yr, en, qi, h, ci, sol in rows:
             if h in seen:

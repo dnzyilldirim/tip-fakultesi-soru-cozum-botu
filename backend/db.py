@@ -16,8 +16,23 @@ def connect(cache: Path) -> sqlite3.Connection:
     cols = {r[1] for r in con.execute("PRAGMA table_info(mappings)")}
     if cols and "chunk_idx" not in cols:
         con.execute("DROP TABLE mappings")   # eski şema: chunk_id kopuk; eşlemeler yeniden kurulur
+    try:
+        con.execute("ALTER TABLE questions ADD COLUMN multi INTEGER")
+    except sqlite3.OperationalError:
+        pass
     con.executescript(SCHEMA)
+    todo = con.execute("SELECT id, exam_name FROM questions WHERE multi IS NULL").fetchall()
+    if todo:
+        con.executemany("UPDATE questions SET multi = ? WHERE id = ?", [(int(is_multi(n)), i) for i, n in todo])
+        con.commit()
     return con
+
+
+def is_multi(exam_name: str | None) -> bool:
+    """Dönem sonu (final/büt/tüm) sınavı mı? Drive adları NFD ve Türkçe büyük İ olabilir."""
+    t = unicodedata.normalize("NFC", exam_name or "").replace("İ", "i").replace("I", "ı").lower().replace("ı", "i")
+    t = "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
+    return bool(re.search(r"final|\bbut\b|butunleme|\btum\b", t))
 
 
 def broken(text: str) -> bool:

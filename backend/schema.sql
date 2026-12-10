@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS questions (
     q_index INTEGER, q_number INTEGER, label TEXT, section TEXT, page INTEGER,
     text TEXT, answer_key TEXT,        -- answer_key: PDF'teki cevap anahtarı harfi (varsa)
     text_hash TEXT,                    -- normalize metnin özeti: tekrar eden soruları bulmak için
-    updated REAL
+    updated REAL,
+    multi INTEGER                      -- 1: final/büt/tüm (dönem sonu) sınavı: yalnızca çözümde kullanılır, istatistiklere girmez
 );
 CREATE INDEX IF NOT EXISTS q_mod ON questions(donem, modul);
 CREATE INDEX IF NOT EXISTS q_hash ON questions(text_hash);
@@ -79,3 +80,16 @@ CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 -- Tekrar eden / benzer soru grupları (madde 15–16). kind: ayni (aynı soru) | benzer (aynı kavram)
 CREATE TABLE IF NOT EXISTS qgroups (qid TEXT, gid TEXT, kind TEXT, PRIMARY KEY (qid, kind));
 CREATE INDEX IF NOT EXISTS g_gid ON qgroups(gid);
+
+-- Güvenilir eşlemeler (ısı haritası, ağırlık, plan, öğrenme, çalışma bunu kullanır):
+-- yalnızca yılı belli (2018+) tek sınav dosyaları (final/büt, toplu ve 160+ soruluk derlemeler hariç), model/Opus kararı ya da belirgin idf (ders farkı ≥ 1.15).
+-- uq: aynı soru farklı yıllarda/kopyalarda bir kez sayılsın diye tekrar grubu kimliği.
+DROP VIEW IF EXISTS solid;
+CREATE VIEW solid AS
+SELECT m.qid, m.note_id, m.chunk_idx, m.lesson, m.method, q.donem, q.modul, q.exam_id, q.exam_year, q.text,
+       COALESCE(g.gid, q.text_hash, q.id) AS uq
+FROM mappings m JOIN questions q ON q.id = m.qid
+LEFT JOIN qgroups g ON g.qid = m.qid AND g.kind = 'ayni'
+WHERE m.note_id IS NOT NULL AND COALESCE(q.multi, 0) = 0 AND q.exam_year GLOB '20[0-9][0-9]' AND q.exam_year >= '2018'
+  AND q.exam_id IN (SELECT exam_id FROM questions GROUP BY exam_id HAVING COUNT(*) <= 160)   -- 160+ soruluk dosya = yıllar boyu derleme
+  AND (m.method IN ('opus', 'model') OR (m.method = 'idf' AND m.margin >= 1.15));

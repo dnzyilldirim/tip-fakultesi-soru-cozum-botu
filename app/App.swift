@@ -43,17 +43,14 @@ struct ContentView: View {
             Divider()
             switch state.section {
             case .cozum: solveUI
-            case .harita: HeatmapView()
-            case .calisma: PracticeView()
-            case .plan: PlanView()
-            case .ders: LearnView()
+            case .ogren, .calis: StudyView()
             }
         }
         .onAppear {
             guard !started else { return }
             started = true
             if UserDefaults.standard.object(forKey: "openToday") as? Bool ?? true, state.hasTodayPlan() {
-                UserDefaults.standard.set(0, forKey: "planTab"); state.section = .plan
+                state.calisTab = CalisTab.today.rawValue; state.section = .calis
             }
             // Test için: open --args -startSection ders (argüman alanı kalıcı değildir)
             if let s = UserDefaults.standard.string(forKey: "startSection"), let sec = AppSection(rawValue: s) { state.section = sec }
@@ -85,16 +82,13 @@ struct ContentView: View {
 struct SectionBar: View {
     @EnvironmentObject var state: AppState
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(AppSection.allCases) { s in
-                Button { state.section = s } label: {
-                    Label(s.title, systemImage: s.icon).font(.callout.weight(state.section == s ? .semibold : .regular))
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(state.section == s ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        HStack(spacing: 10) {
+            Picker("", selection: Binding(get: { state.section == .cozum ? 0 : 1 },
+                                          set: { state.section = $0 == 0 ? .cozum : (state.learnNote != nil && state.section == .ogren ? .ogren : .calis) })) {
+                Label("Çözüm", systemImage: "text.book.closed").tag(0)
+                Label("Çalışma", systemImage: "graduationcap").tag(1)
             }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
             Spacer()
             if state.section != .cozum {
                 Text("Dönem \(state.donem) · Modül \(state.modul)").font(.caption).foregroundStyle(.secondary)

@@ -36,7 +36,7 @@ extension AppState {
 
     /// Modülün sınav yılları (yıl adı 4 haneli olanlar)
     func moduleYears() -> [String] {
-        DB.shared.query("SELECT DISTINCT exam_year AS y FROM questions WHERE donem = ? AND modul = ? AND exam_year GLOB '20[0-9][0-9]' ORDER BY 1",
+        DB.shared.query("SELECT DISTINCT exam_year AS y FROM questions WHERE donem = ? AND modul = ? AND COALESCE(multi, 0) = 0 AND exam_year GLOB '20[0-9][0-9]' ORDER BY 1",
                         [donem, modul]).compactMap { $0["y"] as? String }
     }
 
@@ -45,11 +45,9 @@ extension AppState {
         let years = moduleYears()
         let rlist = years.suffix(2).isEmpty ? "''" : years.suffix(2).map { "'\($0)'" }.joined(separator: ",")
         let rows = DB.shared.query("""
-            SELECT m.note_id AS id, COUNT(DISTINCT q.text_hash) AS n, GROUP_CONCAT(DISTINCT q.exam_year) AS yrs,
-                   COUNT(DISTINCT CASE WHEN q.exam_year IN (\(rlist)) THEN q.text_hash END) AS r
-            FROM mappings m JOIN questions q ON q.id = m.qid
-            WHERE q.donem = ? AND q.modul = ? AND m.note_id IS NOT NULL AND m.method NOT IN ('disi', 'yok')
-            GROUP BY m.note_id
+            SELECT note_id AS id, COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs,
+                   COUNT(DISTINCT CASE WHEN exam_year IN (\(rlist)) THEN uq END) AS r
+            FROM solid WHERE donem = ? AND modul = ? GROUP BY note_id
             """, [donem, modul])
         var by: [String: [String: Any]] = [:]
         for r in rows { if let id = r["id"] as? String { by[id] = r } }
@@ -66,6 +64,12 @@ extension AppState {
                                 years: (c?["yrs"] as? String ?? "").split(separator: ",").map(String.init).sorted(),
                                 recent: c?["r"] as? Int ?? 0, chunks: r["c"] as? Int ?? 0, noteYear: noteYear(id))
         }.sorted { ($0.count, $1.lesson) > ($1.count, $0.lesson) }
+    }
+
+    /// Branş içi ders numarası ("… s15-s16) …" → 15); numarasız dersler sona
+    static func session(_ lesson: String) -> Int {
+        guard let r = lesson.range(of: #"\b[sS]\s?\d+"#, options: .regularExpression) else { return 999 }
+        return Int(lesson[r].filter(\.isNumber)) ?? 999
     }
 
     /// "Farmakoloji s2) Klinik…" → "Farmakoloji"
@@ -109,14 +113,16 @@ extension AppState {
             .compactMap { $0["ref"] as? String })
         DB.shared.exec("DELETE FROM plan WHERE donem = ? AND modul = ? AND done = 0", [donem, modul])
 
-        // Zayıf dersler öne (soru çalışmasındaki yanlış oranı ağırlığı en çok %50 artırır)
-        var wrong: [String: Double] = [:]
-        for r in DB.shared.query("""
-            SELECT m.note_id AS id, AVG(1.0 - a.correct) AS w FROM attempts a JOIN mappings m ON m.qid = a.qid
-            WHERE a.correct IS NOT NULL GROUP BY m.note_id HAVING COUNT(*) >= 3
-            """) { if let id = r["id"] as? String { wrong[id] = r["w"] as? Double ?? 0 } }
-        let lessons = lessonWeights().filter { !doneReads.contains($0.id) }
-            .sorted { Double($0.count) * (1 + 0.5 * (wrong[$0.id] ?? 0)) > Double($1.count) * (1 + 0.5 * (wrong[$1.id] ?? 0)) }
+        // Sıra: önce branş (toplam soru sayısı çok olan branş önce), branş içinde ders numarası (s1, s2…): öncesini bilmeden sonraki ders gelmez
+        let all = lessonWeights()
+        var branchTotal: [String: Int] = [:]
+        for l in all { branchTotal[l.branch, default: 0] += l.count }
+        let lessons = all.filter { !doneReads.contains($0.id) }.sorted {
+            let (ba, bb) = (branchTotal[$0.branch] ?? 0, branchTotal[$1.branch] ?? 0)
+            if $0.branch != $1.branch { return ba != bb ? ba > bb : $0.branch < $1.branch }
+            let (sa, sb) = (Self.session($0.lesson), Self.session($1.lesson))
+            return sa != sb ? sa < sb : $0.lesson < $1.lesson
+        }
         guard !lessons.isEmpty else { studyVersion += 1; return "Planlanacak ders yok (indeks boş ya da hepsi okundu)." }
         func readMin(_ l: LessonWeight) -> Int { min(120, max(15, l.chunks * 5)) }
         func solveMin(_ l: LessonWeight) -> Int { l.count == 0 ? 0 : max(10, Int(Double(l.count) * 1.5)) }
@@ -179,11 +185,11 @@ extension AppState {
     /// Plan maddesine tıklayınca ilgili sekme
     func openPlanItem(_ it: PlanItem) {
         switch it.kind {
-        case "oku": learnNote = it.ref; learnTab = 0; section = .ders
-        case "tekrar": learnNote = it.ref; learnTab = 1; section = .ders
-        case "coz": practiceNote = it.ref; section = .calisma
-        case "deneme": practiceNote = nil; section = .calisma
-        default: heatNote = nil; section = .harita
+        case "oku": openLearn(it.ref, tab: .card)
+        case "tekrar": openLearn(it.ref, tab: .flash)
+        case "coz": practiceNote = it.ref; calisTab = CalisTab.solve.rawValue
+        case "deneme": practiceNote = nil; calisTab = CalisTab.mock.rawValue
+        default: openHeatmap()
         }
     }
 
@@ -195,28 +201,6 @@ extension AppState {
 }
 
 // MARK: - Görünüm
-
-struct PlanView: View {
-    @EnvironmentObject var state: AppState
-    @AppStorage("planTab") private var tab = 0
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                Text("Bugün").tag(0)
-                Text("Plan").tag(1)
-                Text("Ağırlık tablosu").tag(2)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 360).padding(8)
-            Divider()
-            switch tab {
-            case 0: TodayView()
-            case 1: PlanEditor()
-            default: WeightTable()
-            }
-        }
-    }
-}
 
 private func kindIcon(_ k: String) -> String {
     switch k {
@@ -242,14 +226,12 @@ struct PlanRow: View {
             Text("\(item.minutes) dk").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Button("Aç") { state.openPlanItem(item) }.controlSize(.small)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 5)
     }
 }
 
 struct TodayView: View {
     @EnvironmentObject var state: AppState
-    @AppStorage("planTab") private var tab = 0
-
     var body: some View {
         let _ = state.studyVersion
         let today = AppState.day(Date())
@@ -260,8 +242,8 @@ struct TodayView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Bugün").font(.title2.weight(.semibold))
-                    Text(Date().formatted(date: .complete, time: .omitted)).foregroundStyle(.secondary)
+                    Text("Bugün").font(.largeTitle.weight(.bold)).foregroundStyle(.blue)
+                    Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.title3).foregroundStyle(.secondary)
                     Spacer()
                     if allMin > 0 {
                         ProgressView(value: Double(doneMin), total: Double(allMin)).frame(width: 140)
@@ -273,26 +255,20 @@ struct TodayView: View {
                         Text("Henüz plan yok.").font(.headline)
                         Text("Plan sekmesinde sınav tarihini ve günlük süreni gir; dersler soru ağırlığına göre günlere dağıtılır.")
                             .foregroundStyle(.secondary)
-                        Button("Plan oluştur") { tab = 1 }.buttonStyle(.borderedProminent)
+                        Button("Plan oluştur") { state.calisTab = CalisTab.plan.rawValue }.buttonStyle(.borderedProminent)
                     }
                 }
                 DueStrip()
                 if !late.isEmpty {
-                    GroupBox(label: Label("Geciken (\(late.count))", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)) {
-                        VStack(alignment: .leading) { ForEach(late) { PlanRow(item: $0) } }
-                    }
+                    RowGroup(title: "Geciken", tint: .orange) { ForEach(late) { PlanRow(item: $0) } }
                 }
                 if !now.isEmpty {
-                    GroupBox(label: Text("Bugünün listesi")) {
-                        VStack(alignment: .leading) { ForEach(now) { PlanRow(item: $0) } }
-                    }
+                    RowGroup(title: "Bugünün listesi", tint: .secondary) { ForEach(now) { PlanRow(item: $0) } }
                 } else if !items.isEmpty {
                     Text("Bugün için madde yok.").foregroundStyle(.secondary)
                 }
-                Text("Sıra: önce tekrarlar, sonra yeni ders. \"Aç\" ilgili sekmeyi açar: oku → ders kartı, tekrar → bilgi kartları, çöz → o dersin soruları.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            .padding(16).frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, 24).padding(.vertical, 18).frame(maxWidth: 860, alignment: .leading)
         }
     }
 }
@@ -321,7 +297,7 @@ struct PlanEditor: View {
             }
             .padding(12)
             if !msg.isEmpty { Text(msg).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 6) }
-            Text("Nasıl hesaplanır: dersler ağırlık tablosundaki soru sayısına göre sıralanır (çok çıkan önce). Okuma süresi not uzunluğundan, çözme süresi soru başına 1,5 dk. Her ders okunduktan 1 ve 4 gün sonra tekrar. Soru çalışmasında yanlış oranı yüksek dersler öne alınır. Süre yetmezse az soru çıkan dersler hızlı okumaya alınır. Son gün genel tekrar + deneme. İşaretlediğin maddeler yeniden oluşturmada korunur.")
+            Text("Nasıl hesaplanır: önce çok soru çıkan branş, branş içinde ders sırası (s1, s2…). Okuma süresi not uzunluğundan, çözme süresi soru başına 1,5 dk. Her ders okunduktan 1 ve 4 gün sonra tekrar. Süre yetmezse az soru çıkan dersler hızlı okumaya alınır. Son gün genel tekrar + deneme. İşaretlediğin maddeler yeniden oluşturmada korunur.")
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 8)
             Divider()
             List {
@@ -404,9 +380,9 @@ struct WeightTable: View {
             }
             .contextMenu(forSelectionType: LessonWeight.ID.self) { ids in
                 if let id = ids.first {
-                    Button("Ders kartını aç") { state.learnNote = id; state.learnTab = 0; state.section = .ders }
+                    Button("Ders kartını aç") { state.openLearn(id, tab: .card) }
                     Button("Isı haritasında göster") { state.openHeatmap(noteID: id) }
-                    Button("Sorularını çöz") { state.practiceNote = id; state.section = .calisma }
+                    Button("Sorularını çöz") { state.practiceNote = id; state.calisTab = CalisTab.solve.rawValue }
                 }
             }
         }
@@ -425,17 +401,32 @@ struct DueStrip: View {
                 Image(systemName: "arrow.clockwise.circle").foregroundStyle(.blue)
                 if cards > 0 {
                     Button("\(cards) bilgi kartı tekrar bekliyor") {
-                        state.learnTab = 1; state.section = .ders
+                        state.learnTab = LearnTab.flash.rawValue; state.section = .ogren
                     }.buttonStyle(.link)
                 }
                 if qs > 0 {
                     Button("\(qs) soru tekrar bekliyor") {
-                        UserDefaults.standard.set(1, forKey: "practiceTab"); state.section = .calisma
+                        state.calisTab = CalisTab.review.rawValue
                     }.buttonStyle(.link)
                 }
                 Spacer()
             }
             .padding(10).background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// Ayarlar/Anımsatıcılar tarzı yuvarlak köşeli satır grubu
+struct RowGroup<Content: View>: View {
+    let title: String
+    var tint: Color = .secondary
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(tint).padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }

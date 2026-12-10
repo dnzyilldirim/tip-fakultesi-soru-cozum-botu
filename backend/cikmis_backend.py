@@ -881,8 +881,8 @@ def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tu
     """items: (qid, metin) → {qid: note_id; modül dışıysa ""}. Token tasarrufu: 50'şerli grup, soru başına ~250 harf."""
     out: dict[str, str] = {}
     ltxt = "\n".join(f"{i + 1}. {name}" for i, (_, name) in enumerate(lessons))
-    for b in range(0, len(items), 50):
-        batch = items[b:b + 50]
+    for b in range(0, len(items), batch_n):
+        batch = items[b:b + batch_n]
         keys = {f"S{b + i + 1}": qid for i, (qid, _) in enumerate(batch)}
         qtxt = "\n".join(f"{k}: {' '.join(t.split())[:250]}" for k, (_, t) in zip(keys, batch))
         try:
@@ -896,7 +896,7 @@ def classify_with_model(pt: dict, lessons: list[tuple[str, str]], items: list[tu
                 out[keys[k]] = ""
             elif k in keys and 0 <= li < len(lessons):
                 out[keys[k]] = lessons[li][0]
-        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 50, len(items)), total=len(items))
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + batch_n, len(items)), total=len(items))
     return out
 
 
@@ -913,13 +913,13 @@ Adayların hiçbiri sorunun konusu değilse 0 yaz.
 {items}"""
 
 
-def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]]) -> dict[str, int]:
+def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]], maxlen: int = 260, batch_n: int = 50) -> dict[str, int]:
     """items: (qid, metin, aday adları) → {qid: seçilen aday sırası (0 tabanlı) | -1 hiçbiri}. 50'şerli, kısa metin."""
     out: dict[str, int] = {}
-    for b in range(0, len(items), 50):
-        batch = items[b:b + 50]
+    for b in range(0, len(items), batch_n):
+        batch = items[b:b + batch_n]
         keys = {f"S{b + i + 1}": it for i, it in enumerate(batch)}
-        body = "\n\n".join(f"{k}: {' '.join(t.split())[:260]}\n" + "\n".join(f"  {j + 1}) {c}" for j, c in enumerate(cands))
+        body = "\n\n".join(f"{k}: {' '.join(t.split())[:maxlen]}\n" + "\n".join(f"  {j + 1}) {c}" for j, c in enumerate(cands))
                             for k, (_, t, cands) in keys.items())
         try:
             ans = run_model(pt, CANDIDATES.format(items=body))
@@ -930,7 +930,41 @@ def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]]) -> dict[s
             k, j = m.group(1), int(m.group(2)) - 1
             if k in keys and -1 <= j < len(keys[k][2]):
                 out[keys[k][0]] = j
-        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 50, len(items)), total=len(items))
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + batch_n, len(items)), total=len(items))
+    return out
+
+
+FROM_LIST = """Tıp fakültesi modül sınavı soruları ve bu modülün DERS LİSTESİ var. Her soru hangi dersin konusu? Tıp bilgine ve ders adlarına göre seç.
+Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
+<soru kimliği>: <ders numarası>
+Hiçbir derse uymuyorsa 0 yaz.
+
+DERS LİSTESİ:
+{lessons}
+
+SORULAR:
+{items}"""
+
+
+def pick_from_list(pt: dict, items: list[tuple[str, str]], lessons: list[str], maxlen: int = 700, batch_n: int = 40) -> dict[str, int]:
+    """items: (qid, metin); lessons: modülün tüm dersleri → {qid: ders sırası (0 tabanlı) | -1 hiçbiri}.
+    Ders listesi çağrı başına bir kez gider (aday listesinden ucuz ve tavanı yok)."""
+    out: dict[str, int] = {}
+    les = "\n".join(f"{j + 1}) {l}" for j, l in enumerate(lessons))
+    for b in range(0, len(items), batch_n):
+        batch = items[b:b + batch_n]
+        keys = {f"S{b + i + 1}": it for i, it in enumerate(batch)}
+        body = "\n\n".join(f"{k}: {' '.join(t.split())[:maxlen]}" for k, (_, t) in keys.items())
+        try:
+            ans = run_model(pt, FROM_LIST.format(lessons=les, items=body))
+        except Exception as e:  # noqa: BLE001
+            log(f"ders seçimi başarısız: {e}")
+            continue
+        for m in re.finditer(r"(S\d+)\s*[:\-]\s*(\d+)", ans):
+            k, j = m.group(1), int(m.group(2)) - 1
+            if k in keys and -1 <= j < len(lessons):
+                out[keys[k][0]] = j
+        emit(type="index", stage="Dersler modele soruluyor", done=min(b + batch_n, len(items)), total=len(items))
     return out
 
 
@@ -971,10 +1005,10 @@ def cmd_index(req: dict):
             label = f"{q['section']} · Soru {q['number']}" if q.get("section") else f"Soru {q['number']}"
             qs.append(qid)
             con.execute("""INSERT OR REPLACE INTO questions (id, exam_id, exam_name, exam_year, donem, modul, q_index, q_number,
-                           label, section, page, text, answer_key, text_hash, updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           label, section, page, text, answer_key, text_hash, updated, multi) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (qid, ex["id"], ex.get("name"), ex.get("year"), donem, modul, q["index"], q["number"], label,
                          q.get("section"), q.get("page"), q["text"], answer_from_expl(q.get("explanation", "")),
-                         DBM.text_hash(q["text"]), now))
+                         DBM.text_hash(q["text"]), now, int(DBM.is_multi(ex.get("name")))))
     con.commit()
     if req.get("remap") == "missing":
         qs = [r["id"] for r in DBM.rows(con, "SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem=? AND q.modul=? AND m.qid IS NULL", (donem, modul))]
@@ -1111,7 +1145,7 @@ def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float
     """Yıllar arası tekrar eden (ayni) ve benzer (benzer) soruları gruplar; model kullanmaz.
     ayni: kök+şık kelimeleri çok örtüşüyor (şıklar karışık da olsa). benzer: kök kelimeleri örtüşüyor ve aynı ders."""
     rows = DBM.rows(con, """SELECT q.id, q.text, q.text_hash, m.note_id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
-                           WHERE q.donem=? AND q.modul=?""", (donem, modul))
+                           WHERE q.donem=? AND q.modul=? AND COALESCE(q.multi, 0) = 0""", (donem, modul))
     # Toplu dosyalarda aynı soru çok kez geçer: kelime sıklığı (df) tekil metinler üzerinden sayılır
     full, stem = [], []
     for r in rows:
@@ -1185,6 +1219,62 @@ def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float
         con.executemany("INSERT OR REPLACE INTO qgroups (qid, gid, kind) VALUES (?,?,?)", [(rows[i]["id"], gid, kind) for i in members])
     con.commit()
     return out
+
+
+def cmd_remap_opus(req: dict):
+    """Modül sınavı sorularını tüm ders listesinden modele seçtirir (seçici eşleme; altın veride %90).
+    Tekrar grubu başına bir soru sorulur, kopyalar aynı dersi alır. Model "hiçbiri" derse: yok.
+    Final/büt/toplu sorularına dokunmaz. method = 'opus'."""
+    import indexer as IX
+    donem, modul = int(req["donem"]), int(req["modul"])
+    pt = (req.get("participants") or [{"provider": "claude", "model": "opus", "effort": "low"}])[0]
+    con = DBM.connect(CACHE)
+    rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=?", (donem,))]
+    rows = [{**r, "lesson": fix_mojibake(r["lesson"] or "")} for r in rows]
+    P = IX_PARAMS
+    ix = IX.DonemIndex(rows, k1=P["k1"], b=P["b"])
+    qs = con.execute("""SELECT q.id, q.text, q.exam_name, q.exam_year, COALESCE(g.gid, q.text_hash, q.id) AS uq, m.method
+                        FROM questions q LEFT JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni' LEFT JOIN mappings m ON m.qid = q.id
+                        WHERE q.donem = ? AND q.modul = ?""", (donem, modul)).fetchall()
+    qs = [q for q in qs if not MULTI_MODULE.search(q[2] or "")]
+    redo = req.get("redo", False)
+    groups: dict[str, list] = {}
+    for q in qs:
+        groups.setdefault(q[4], []).append(q)
+    todo = {k: v for k, v in groups.items() if redo or any(x[5] != "opus" for x in v)}
+    lessons = sorted({r["lesson"] for r in rows if r["modul"] == modul})
+    notes_of: dict[str, list[str]] = {}
+    for r in rows:
+        if r["modul"] == modul and r["note_id"] not in notes_of.get(r["lesson"], []):
+            notes_of.setdefault(r["lesson"], []).append(r["note_id"])
+    reps = [(k, max(v, key=lambda x: len(x[1] or ""))[1] or "") for k, v in todo.items()]
+    emit(type="status", text=f"M{modul}: {len(reps)} benzersiz soru modele soruluyor ({len(lessons)} ders)")
+    picks = pick_from_list(pt, reps, lessons, maxlen=int(req.get("maxlen", 600)), batch_n=int(req.get("batch", 60)))
+    now, n_ok, n_none = time.time(), 0, 0
+    for k, v in todo.items():
+        j = picks.get(k)
+        if j is None:
+            continue
+        for q in v:
+            if j < 0:
+                con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,?,NULL,0,0,'yok',?)",
+                            (q[0], None, now))
+                continue
+            cands = notes_of.get(lessons[j], [])
+            sc = ix.chunk_scores(ix.query_weights(q[1] or "", P["opt_w"]))
+            best = max(((s_, i) for i, s_ in sc.items() if ix.rows[i]["note_id"] in cands), default=None)
+            if best is None:
+                ci = next(i for i, r in enumerate(ix.rows) if r["note_id"] in cands)
+                best = (0.0, ci)
+            ch = ix.rows[best[1]]
+            con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,9,'opus',?)",
+                        (q[0], ch["note_id"], ch["idx"], ch["lesson"], ch["teacher"], best[0], now))
+        n_ok += j >= 0
+        n_none += j < 0
+    con.commit()
+    build_groups(con, donem, modul)
+    emit(type="remap", modul=modul, asked=len(reps), answered=len(picks), lessons=n_ok, none=n_none)
+    emit(type="done")
 
 
 def cmd_groups(donem: int, modul: int):
@@ -1493,10 +1583,10 @@ def main():
             cmd_download(args[0], args[1])
         elif cmd == "study":
             cmd_study(json.loads(sys.stdin.read()))
-        elif cmd in ("solve", "summary", "notefile", "chat", "index"):
+        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus"):
             req = json.loads(sys.stdin.read())
             {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,
-             "index": cmd_index}[cmd](req)
+             "index": cmd_index, "remap_opus": cmd_remap_opus}[cmd](req)
         else:
             raise SystemExit(f"bilinmeyen komut: {cmd}")
     except Exception as e:  # noqa: BLE001

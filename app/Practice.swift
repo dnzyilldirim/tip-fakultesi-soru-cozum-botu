@@ -47,13 +47,13 @@ extension AppState {
         var sql = """
             SELECT q.id, q.exam_id, q.exam_name, q.exam_year, q.q_index, q.text, q.answer_key, m.note_id, m.lesson,
                    (SELECT s.answer FROM solutions s WHERE s.qid = q.id) AS sol
-            FROM questions q JOIN mappings m ON m.qid = q.id
-            WHERE q.donem = ? AND q.modul = ? AND m.method NOT IN ('disi', 'yok') AND length(q.text) > 30
+            FROM questions q JOIN mappings m ON m.qid = q.id LEFT JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni'
+            WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = 0 AND m.method NOT IN ('disi', 'yok') AND length(q.text) > 30
             """
         var args: [Any?] = [donem, modul]
         if let n = note { sql += " AND m.note_id = ?"; args.append(n) }
         var seen = Set<String>()
-        return DB.shared.query(sql + " GROUP BY q.text_hash ORDER BY q.exam_year DESC, q.exam_id, q.q_index", args).compactMap { r in
+        return DB.shared.query(sql + " GROUP BY COALESCE(g.gid, q.text_hash) ORDER BY q.exam_year DESC, q.exam_id, q.q_index", args).compactMap { r in
             let id = r["id"] as? String ?? ""
             guard seen.insert(id).inserted else { return nil }
             let (stem, opts) = Self.splitOptions(r["text"] as? String ?? "")
@@ -114,27 +114,19 @@ extension AppState {
     }
 }
 
-struct PracticeView: View {
+/// Çalış sekmesi: plan + soru çalışması (alt sekmeler üst çubukta)
+struct CalisView: View {
     @EnvironmentObject var state: AppState
-    @AppStorage("practiceTab") private var tab = 0
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                Text("Önce kendin çöz").tag(0)
-                Text("Tekrar kutusu").tag(1)
-                Text("Deneme sınavı").tag(2)
-                Text("İstatistik").tag(3)
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 520).padding(8)
-            Divider()
-            switch tab {
-            case 0: SelfSolve(mode: "pratik")
-            case 1: SelfSolve(mode: "tekrar")
-            case 2: MockExamView()
-            default: StatsView()
-            }
+        switch CalisTab(rawValue: state.calisTab) ?? .today {
+        case .today: TodayView()
+        case .plan: PlanEditor()
+        case .weight: WeightTable()
+        case .solve: SelfSolve(mode: "pratik")
+        case .review: SelfSolve(mode: "tekrar").id("tekrar")
+        case .mock: MockExamView()
+        case .stats: StatsView()
         }
-        .onChange(of: state.practiceNote) { _, n in if n != nil && tab > 1 { tab = 0 } }
-        .onAppear { if state.practiceNote != nil, tab > 1 { tab = 0 } }
     }
 }
 
@@ -318,7 +310,7 @@ struct QuestionCard: View {
         HStack {
             Button("Sonraki") { onNext() }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [])
             if let n = q.noteID {
-                Button("Ders kartı") { state.openLearn(n, tab: 0) }
+                Button("Ders kartı") { state.openLearn(n, tab: .card) }
                 Button("Isı haritası") { state.openHeatmap(noteID: n) }
             }
         }
@@ -346,7 +338,8 @@ struct MockExamView: View {
             else if finished { results }
             else { running }
         }
-        .padding(14)
+        .padding(.horizontal, 24).padding(.vertical, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onReceive(tick) { t in
             guard !exam.isEmpty, !finished else { return }
             now = t
@@ -356,7 +349,7 @@ struct MockExamView: View {
 
     var setup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Deneme sınavı").font(.title2.weight(.semibold))
+            Text("Deneme").font(.largeTitle.weight(.bold)).foregroundStyle(.purple)
             Text("Sorular derslerin çıkmışlardaki payıyla orantılı seçilir; önce hiç çözmediklerin. Süre soru başına 1,2 dk. Puan yalnızca cevabı bilinen sorulardan hesaplanır.")
                 .foregroundStyle(.secondary)
             Stepper("Soru sayısı: \(count)", value: $count, in: 10...150, step: 10).frame(width: 220)

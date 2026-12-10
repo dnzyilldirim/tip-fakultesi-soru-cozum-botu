@@ -1,0 +1,187 @@
+import SwiftUI
+
+// MARK: - Çalışma ekranı (Anımsatıcılar/Notlar düzeninde): solda kenar çubuğu, sağda içerik.
+// Kenar çubuğu: akıllı liste kutuları (Bugün, Tekrar, Soru çöz, Deneme) · Plan/Ağırlık/İstatistik · branşa göre dersler.
+
+extension AppState {
+    /// Kenar çubuğu seçimi: "c:<CalisTab>" ya da "l:<note_id>"
+    var studySelection: String? {
+        get { section == .ogren ? learnNote.map { "l:" + $0 } : "c:\(calisTab)" }
+        set {
+            guard let v = newValue else { return }
+            if v.hasPrefix("l:") { learnNote = String(v.dropFirst(2)); section = .ogren }
+            else if let t = Int(v.dropFirst(2)) { calisTab = t; section = .calis }
+        }
+    }
+
+    /// "Farmakoloji s15,16-Aritmi Tedavisinde … - Prof. Dr. X" → "Aritmi Tedavisinde …"
+    static func shortLesson(_ l: String) -> String {
+        var s = l.replacingOccurrences(of: #"^[^\d]*?\s[sS]\s?[\d,\-sS ]+\)?\s*[-–:]?\s*"#, with: "", options: .regularExpression)
+        if let r = s.range(of: #"\s[-–]\s?(Prof|Doç|Dr|Uzm|GRUP|Öğr|Arş).*$"#, options: .regularExpression) { s = String(s[..<r.lowerBound]) }
+        s = s.trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? l : s
+    }
+
+    func todayCount() -> Int {
+        DB.shared.query("SELECT COUNT(*) AS n FROM plan WHERE donem = ? AND modul = ? AND day <= ? AND done = 0",
+                        [donem, modul, Self.day(Date())]).first?["n"] as? Int ?? 0
+    }
+
+    func unsolvedCount() -> Int {
+        DB.shared.query("SELECT COUNT(DISTINCT uq) AS n FROM solid WHERE donem = ? AND modul = ? AND qid NOT IN (SELECT qid FROM attempts)",
+                        [donem, modul]).first?["n"] as? Int ?? 0
+    }
+}
+
+struct StudyView: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        HStack(spacing: 0) {
+            StudySidebar().frame(width: 260)
+            Divider()
+            Group {
+                if state.section == .ogren, let n = state.learnNote { LessonPane(noteID: n) }
+                else { CalisView() }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
+            .animation(.easeOut(duration: 0.15), value: state.studySelection)
+        }
+    }
+}
+
+struct StudySidebar: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        let _ = (state.studyVersion, state.indexVersion)
+        let lessons = state.lessonWeights()
+        var total: [String: Int] = [:]
+        for l in lessons { total[l.branch, default: 0] += l.count }
+        let branches = total.keys.sorted { (total[$0] ?? 0, $1) > (total[$1] ?? 0, $0) }
+        let due = state.cards(note: nil, dueOnly: true).count + state.dueQuestionIDs().count
+        return VStack(spacing: 0) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                SmartTile(tab: .today, icon: "calendar", color: .blue, count: state.todayCount())
+                SmartTile(tab: .review, icon: "arrow.clockwise", color: .orange, count: due)
+                SmartTile(tab: .solve, icon: "checklist", color: .green, count: state.unsolvedCount())
+                SmartTile(tab: .mock, icon: "timer", color: .purple, count: nil)
+            }
+            .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 4)
+            List(selection: Binding(get: { state.studySelection }, set: { state.studySelection = $0 })) {
+                Section {
+                    row(.plan, "list.bullet.rectangle")
+                    row(.weight, "chart.bar.xaxis")
+                    row(.stats, "chart.line.uptrend.xyaxis")
+                }
+                ForEach(branches, id: \.self) { b in
+                    Section {
+                        ForEach(lessons.filter { $0.branch == b }.sorted { AppState.session($0.lesson) < AppState.session($1.lesson) }) { l in
+                            HStack(spacing: 6) {
+                                Text(AppState.shortLesson(l.lesson)).lineLimit(1).help(l.lesson)
+                                Spacer(minLength: 4)
+                                if l.count > 0 {
+                                    Text("\(l.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                            }
+                            .tag("l:" + l.id)
+                        }
+                    } header: {
+                        HStack { Text(b); Spacer(); Text("\(total[b] ?? 0)").monospacedDigit() }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+        .background(.regularMaterial)
+    }
+
+    func row(_ t: CalisTab, _ icon: String) -> some View {
+        Label(t.title, systemImage: icon).tag("c:\(t.rawValue)")
+    }
+}
+
+/// Anımsatıcılar'daki akıllı liste kutusu
+struct SmartTile: View {
+    @EnvironmentObject var state: AppState
+    let tab: CalisTab
+    let icon: String
+    let color: Color
+    let count: Int?
+
+    var body: some View {
+        let on = state.section == .calis && state.calisTab == tab.rawValue
+        Button { state.calisTab = tab.rawValue; state.section = .calis } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? color : .white)
+                        .frame(width: 24, height: 24).background(on ? Color.white : color, in: Circle())
+                    Spacer()
+                    if let c = count { Text("\(c)").font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(on ? .white : .primary) }
+                }
+                Text(tab.title).font(.callout.weight(.medium)).foregroundStyle(on ? .white : .secondary)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(on ? AnyShapeStyle(color) : AnyShapeStyle(.quaternary.opacity(0.6)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Seçili ders: başlık + alt sekmeler (yerel segmentli kontrol) + içerik
+struct LessonPane: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+
+    var body: some View {
+        let w = state.lessonWeights().first { $0.id == noteID }
+        let name = w?.lesson ?? (DB.shared.query("SELECT lesson FROM chunks WHERE note_id = ? LIMIT 1", [noteID]).first?["lesson"] as? String ?? "")
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(AppState.shortLesson(name)).font(.title3.weight(.semibold)).lineLimit(1).help(name)
+                    Text([w?.branch, w.map { "\($0.count) soru" }, w.flatMap { $0.years.isEmpty ? nil : $0.years.joined(separator: ", ") }]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("", selection: $state.learnTab) {
+                    ForEach(LearnTab.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            Group {
+                switch LearnTab(rawValue: state.learnTab) ?? .card {
+                case .heat: HeatPane(noteID: noteID, lesson: name)
+                case .card: LessonCardView(noteID: noteID, lesson: name)
+                case .flash: FlashcardsView(noteID: noteID, lesson: name)
+                case .quiz: QuizView(noteID: noteID, lesson: name)
+                case .read: ReadAskView(noteID: noteID, lesson: name)
+                case .links: LinksView(noteID: noteID)
+                case .image: OcclusionEditor(noteID: noteID, lesson: name)
+                }
+            }
+            .id("\(noteID)-\(state.learnTab)")
+        }
+    }
+}
+
+/// Çalış içerikleri için ortak başlık (Anımsatıcılar gibi büyük, sade)
+struct PaneTitle<Trailing: View>: View {
+    let title: String
+    var subtitle: String = ""
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title).font(.title2.weight(.bold))
+            if !subtitle.isEmpty { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
+            Spacer()
+            trailing
+        }
+        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
+    }
+}

@@ -551,7 +551,7 @@ final class AppState: ObservableObject {
     func indexStats() -> (questions: Int, mapped: Int, outside: Int) {
         let r = DB.shared.query("""
             SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method IN ('disi', 'yok') THEN 1 ELSE 0 END) AS o
-            FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem = ? AND q.modul = ?
+            FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = 0
             """, [donem, modul]).first ?? [:]
         return (r["q"] as? Int ?? 0, r["m"] as? Int ?? 0, r["o"] as? Int ?? 0)
     }
@@ -957,10 +957,8 @@ final class AppState: ObservableObject {
     /// Modülün dersleri, benzersiz soru sayısına göre (aynı soru farklı yıllarda bir kez sayılır)
     func lessonHeat() -> [LessonHeat] {
         DB.shared.query("""
-            SELECT m.note_id AS id, MAX(m.lesson) AS lesson, COUNT(DISTINCT q.text_hash) AS n,
-                   GROUP_CONCAT(DISTINCT q.exam_year) AS yrs
-            FROM mappings m JOIN questions q ON q.id = m.qid
-            WHERE q.donem = ? AND q.modul = ? AND m.note_id IS NOT NULL GROUP BY m.note_id ORDER BY n DESC
+            SELECT note_id AS id, MAX(lesson) AS lesson, COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs
+            FROM solid WHERE donem = ? AND modul = ? GROUP BY note_id ORDER BY n DESC
             """, [donem, modul]).map {
             LessonHeat(id: $0["id"] as? String ?? "", lesson: $0["lesson"] as? String ?? "", count: $0["n"] as? Int ?? 0,
                        years: ($0["yrs"] as? String ?? "").split(separator: ",").sorted().joined(separator: ", "))
@@ -970,9 +968,8 @@ final class AppState: ObservableObject {
     /// Notun paragrafları ve her birine eşlenen benzersiz soru sayısı
     func paraHeat(_ noteID: String) -> [ParaHeat] {
         let counts = DB.shared.query("""
-            SELECT m.chunk_idx AS idx, COUNT(DISTINCT q.text_hash) AS n, GROUP_CONCAT(DISTINCT q.exam_year) AS yrs,
-                   GROUP_CONCAT(q.id) AS qids
-            FROM mappings m JOIN questions q ON q.id = m.qid WHERE m.note_id = ? GROUP BY m.chunk_idx
+            SELECT chunk_idx AS idx, COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs, GROUP_CONCAT(qid) AS qids
+            FROM solid WHERE note_id = ? GROUP BY chunk_idx
             """, [noteID])
         var by: [Int: [String: Any]] = [:]
         for c in counts { if let i = c["idx"] as? Int { by[i] = c } }
@@ -988,7 +985,8 @@ final class AppState: ObservableObject {
     /// Ders öğrenme sekmesinde seçili not; soru çalışmasında süzülecek not (nil = tüm modül)
     @Published var learnNote: String?
     @Published var practiceNote: String?
-    @Published var learnTab = 0
+    @Published var learnTab = 1
+    @Published var calisTab = 0
     /// Plan/ders/çalışma görünümleri DB yazınca artar
     @Published var studyVersion = 0
     /// Isı haritası sekmesinde seçili ders notu
@@ -997,8 +995,9 @@ final class AppState: ObservableObject {
     @Published var heatPDF: String?
 
     func openHeatmap(noteID: String? = nil) {
-        if let n = noteID { heatNote = n }
-        section = .harita
+        if let n = noteID { heatNote = n; learnNote = n }
+        learnTab = LearnTab.heat.rawValue
+        section = .ogren
     }
 
     /// Notu ısı haritası işaretleriyle açar (isteğe bağlı sayfaya gider)
@@ -1032,20 +1031,17 @@ final class AppState: ObservableObject {
               let nid = m["note_id"] as? String else { return nil }
         let one = { (sql: String, args: [Any?]) -> [String: Any] in DB.shared.query(sql, args).first ?? [:] }
         let les = one("""
-            SELECT COUNT(DISTINCT q.text_hash) AS n, GROUP_CONCAT(DISTINCT q.exam_year) AS yrs
-            FROM mappings m JOIN questions q ON q.id = m.qid WHERE m.note_id = ?
+            SELECT COUNT(DISTINCT uq) AS n, GROUP_CONCAT(DISTINCT exam_year) AS yrs FROM solid WHERE note_id = ?
             """, [nid])
         let mod = one("""
-            SELECT COUNT(DISTINCT q.text_hash) AS n FROM mappings m JOIN questions q ON q.id = m.qid
-            WHERE q.donem = ? AND q.modul = ? AND m.note_id IS NOT NULL
+            SELECT COUNT(DISTINCT uq) AS n FROM solid WHERE donem = ? AND modul = ?
             """, [donem, modul])
         let para = one("""
-            SELECT COUNT(DISTINCT q.text_hash) AS n FROM mappings m JOIN questions q ON q.id = m.qid
-            WHERE m.note_id = ? AND m.chunk_idx = ?
+            SELECT COUNT(DISTINCT uq) AS n FROM solid WHERE note_id = ? AND chunk_idx = ?
             """, [nid, m["chunk_idx"]])
         let rep = one("""
             SELECT COUNT(DISTINCT o.exam_id) AS n FROM qgroups g JOIN qgroups g2 ON g2.gid = g.gid AND g2.qid != g.qid
-            JOIN questions o ON o.id = g2.qid WHERE g.qid = ? AND g.kind = 'ayni' AND o.exam_id != ?
+            JOIN questions o ON o.id = g2.qid WHERE g.qid = ? AND g.kind = 'ayni' AND o.exam_id != ? AND COALESCE(o.multi, 0) = 0
             """, [qid, ex.id])
         return Frequency(lesson: m["lesson"] as? String ?? "", lessonCount: les["n"] as? Int ?? 0, moduleCount: mod["n"] as? Int ?? 0,
                          paraCount: para["n"] as? Int ?? 0,
@@ -1071,7 +1067,7 @@ final class AppState: ObservableObject {
         return DB.shared.query("""
             SELECT q.id, g2.kind, q.exam_id, q.exam_name, q.exam_year, q.q_index, q.label
             FROM qgroups g1 JOIN qgroups g2 ON g2.gid = g1.gid AND g2.qid != g1.qid JOIN questions q ON q.id = g2.qid
-            WHERE g1.qid = ? AND q.exam_id != ? ORDER BY g2.kind, q.exam_year
+            WHERE g1.qid = ? AND q.exam_id != ? AND COALESCE(q.multi, 0) = 0 ORDER BY g2.kind, q.exam_year
             """, [qid, ex.id]).reduce(into: [Related]()) { acc, r in
             let id = r["id"] as? String ?? ""
             if acc.contains(where: { $0.id == id }) { return }   // aynı soru hem "ayni" hem "benzer" grubunda: bir kez
@@ -1098,7 +1094,7 @@ final class AppState: ObservableObject {
         if let c = repeatCache[examID] { return c }
         let s = Set(DB.shared.query("""
             SELECT DISTINCT q.q_index FROM questions q JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni'
-            JOIN qgroups g2 ON g2.gid = g.gid AND g2.qid != g.qid JOIN questions o ON o.id = g2.qid AND o.exam_id != q.exam_id
+            JOIN qgroups g2 ON g2.gid = g.gid AND g2.qid != g.qid JOIN questions o ON o.id = g2.qid AND o.exam_id != q.exam_id AND COALESCE(o.multi, 0) = 0
             WHERE q.exam_id = ?
             """, [examID]).compactMap { $0["q_index"] as? Int })
         repeatCache[examID] = s

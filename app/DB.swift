@@ -23,7 +23,9 @@ final class DB {
         }
         // Eski şemalara sonradan eklenen sütunlar (zaten varsa hata verir, yok sayılır)
         for s in ["ALTER TABLE plan ADD COLUMN donem INTEGER", "ALTER TABLE plan ADD COLUMN modul INTEGER",
-                  "ALTER TABLE attempts ADD COLUMN mode TEXT"] { sqlite3_exec(db, s, nil, nil, nil) }
+                  "ALTER TABLE attempts ADD COLUMN mode TEXT", "ALTER TABLE questions ADD COLUMN multi INTEGER"] { sqlite3_exec(db, s, nil, nil, nil) }
+        // Sütunlar eklendikten sonra şema (görünümler) bir kez daha: eski veritabanında ilk geçişte görünüm kurulamamış olabilir
+        if let schema = try? String(contentsOfFile: schemaPath, encoding: .utf8) { sqlite3_exec(db, schema, nil, nil, nil) }
         migrateJSONSolutions()
     }
 

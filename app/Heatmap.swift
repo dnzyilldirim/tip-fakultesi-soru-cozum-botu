@@ -1,58 +1,17 @@
 import SwiftUI
 
-/// Isı haritası: solda modülün dersleri (soru sayısına göre), sağda seçili dersin paragrafları.
-/// Soru çıkmış paragraflar renkli; tıklayınca ders notu o sayfada, işaretli olarak açılır.
-struct HeatmapView: View {
+/// Öğren → Isı haritası: seçili dersin paragrafları (soru sayısıyla) + sağda işaretli not
+struct HeatPane: View {
     @EnvironmentObject var state: AppState
+    let noteID: String
+    let lesson: String
     @State private var onlyHot = true
-    private var note: Binding<String?> { $state.heatNote }
-
     var body: some View {
-        let _ = state.indexVersion
-        let lessons = state.lessonHeat()
-        let maxL = max(1, lessons.map(\.count).max() ?? 1)
-        let total = state.indexStats()
-        VStack(spacing: 0) {
-        HeatHelp(total: total.mapped - total.outside, outside: total.outside)
-        Divider()
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("DERSLER · kaç farklı soru çıkmış").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                if lessons.isEmpty {
-                    Text("İndeks yok. Sol menüden modülü indeksle.").font(.callout).foregroundStyle(.secondary).padding(10)
-                }
-                List(lessons, selection: note) { l in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(l.lesson).font(.callout).lineLimit(2)
-                            Spacer()
-                            Text("\(l.count)").font(.callout.monospacedDigit().weight(.semibold))
-                        }
-                        GeometryReader { g in
-                            RoundedRectangle(cornerRadius: 2).fill(heat(Double(l.count) / Double(maxL)))
-                                .frame(width: g.size.width * Double(l.count) / Double(maxL), height: 4)
-                        }.frame(height: 4)
-                        if !l.years.isEmpty { Text(l.years).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    .tag(Optional(l.id))
-                }
-                .listStyle(.plain)
-            }
-            .frame(width: 280)
-            Divider()
-            if let n = state.heatNote ?? lessons.first?.id {
-                SplitView(vertical: true, autosave: "HeatSplit", panes: [
-                    .init(view: AnyView(ParagraphList(noteID: n, lesson: lessons.first { $0.id == n }?.lesson ?? "", onlyHot: $onlyHot)
-                        .environmentObject(state)), min: 320, initial: nil, holding: 200),
-                    .init(view: AnyView(HeatPDF().environmentObject(state)), min: 300, initial: 520, holding: 240),
-                ])
-                .onChange(of: n) { _, _ in state.heatPDF = nil }
-            } else {
-                Spacer()
-            }
-        }
-        }
+        SplitView(vertical: true, autosave: "HeatSplit", panes: [
+            .init(view: AnyView(ParagraphList(noteID: noteID, lesson: lesson, onlyHot: $onlyHot).environmentObject(state)), min: 300, initial: nil, holding: 200),
+            .init(view: AnyView(HeatPDF().environmentObject(state)), min: 300, initial: 520, holding: 240),
+        ])
+        .onChange(of: noteID) { _, _ in state.heatPDF = nil }
     }
 }
 
@@ -62,6 +21,7 @@ struct ParagraphList: View {
     let lesson: String
     @Binding var onlyHot: Bool
     @State private var expanded: Int?
+    @State private var help = false
 
     var body: some View {
         let paras = state.paraHeat(noteID)
@@ -75,6 +35,11 @@ struct ParagraphList: View {
                     Text("Soru çıkanlar").tag(true)
                     Text("Tüm not").tag(false)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 200).controlSize(.small)
+                Button { help.toggle() } label: { Image(systemName: "questionmark.circle") }.buttonStyle(.plain)
+                    .popover(isPresented: $help) {
+                        Text("Sayı: bu paragrafa bağlanan farklı modül sınavı sorusu (aynı soru farklı yıllarda bir kez; final/büt sayılmaz; yalnızca güvenilir eşlemeler). Renk koyulaştıkça çok soru. Paragrafa tıkla: soruları görürsün, not sağda o sayfada işaretli açılır.")
+                            .font(.callout).frame(width: 320).padding(12)
+                    }
                 Button { state.openNoteWithHeat(noteID, lesson: lesson, page: nil) } label: { Label("Notta göster", systemImage: "doc.richtext") }
                     .controlSize(.small).help("Ders notunu soru çıkmış paragraflar işaretli olarak aç")
             }
@@ -127,28 +92,6 @@ struct ParagraphList: View {
 }
 
 /// Isı haritasının ne olduğunu anlatan üst bilgi
-struct HeatHelp: View {
-    let total: Int
-    let outside: Int
-    @AppStorage("heatHelpOpen") private var open = true
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Label("Isı haritası: sınavda en çok nereden soru geliyor?", systemImage: "flame.fill").font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                Spacer()
-                Button(open ? "Gizle" : "Nasıl okunur?") { open.toggle() }.buttonStyle(.link).font(.caption)
-            }
-            if open {
-                Text("""
-                Modülün 2018 ve sonrası çıkmış soruları (\(total) soru) tek tek ders notlarındaki paragraflarla karşılaştırıldı ve her soru en çok benzediği paragrafa bağlandı.                 **Sayı** = o derse / paragrafa bağlanan farklı soru sayısı (aynı soru farklı yıllarda çıktıysa bir kez sayılır). **Renk** koyulaştıkça oradan daha çok soru gelmiş.                 Soldan bir ders seç → ortada notun paragrafları en çok sorudan aza sıralanır → bir paragrafa tıkla: hangi soruların sayıldığını görürsün, sağda not o sayfada işaretli açılır.                 Eşleme otomatiktir (yaklaşık 4 sorudan 3'ü doğru ders); başka modülün konusu ya da notta olmayan \(outside) soru sayılmadı.
-                """).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color.orange.opacity(0.05))
-    }
-}
-
 /// Isı haritası sekmesinin sağı: işaretli ders notu
 struct HeatPDF: View {
     @EnvironmentObject var state: AppState
@@ -162,19 +105,6 @@ struct HeatPDF: View {
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-}
-
-/// Henüz yapılmamış sekmeler için yer tutucu
-struct SectionPlaceholder: View {
-    let section: AppSection
-    let items: [String]
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: section.icon).font(.system(size: 34)).foregroundStyle(.tertiary)
-            Text(section.title).font(.title3.weight(.semibold))
-            ForEach(items, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

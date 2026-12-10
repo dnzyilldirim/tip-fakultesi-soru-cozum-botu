@@ -91,26 +91,22 @@ struct Question: Identifiable, Hashable {
 
 /// Pencerenin üstündeki ana sekmeler: Çözüm arayüzü değişmeden kalır, diğerleri kendi ekranını açar
 enum AppSection: String, CaseIterable, Identifiable {
-    case cozum, harita, calisma, plan, ders
+    case cozum, ogren, calis
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .cozum: return "Çözüm"
-        case .harita: return "Isı haritası"
-        case .calisma: return "Soru çalışması"
-        case .plan: return "Çalışma planı"
-        case .ders: return "Ders öğrenme"
-        }
-    }
-    var icon: String {
-        switch self {
-        case .cozum: return "text.book.closed"
-        case .harita: return "flame"
-        case .calisma: return "checklist"
-        case .plan: return "calendar"
-        case .ders: return "rectangle.stack"
-        }
-    }
+    var title: String { self == .cozum ? "Çözüm" : self == .ogren ? "Öğren" : "Çalış" }
+    var icon: String { self == .cozum ? "text.book.closed" : self == .ogren ? "rectangle.stack" : "checklist" }
+}
+
+/// Öğren sekmesinin alt sekmeleri (hepsi soldaki ortak ders listesini kullanır)
+enum LearnTab: Int, CaseIterable {
+    case heat, card, flash, quiz, read, links, image
+    var title: String { ["Isı haritası", "Ders kartı", "Bilgi kartları", "Beni sına", "Okurken sor", "Bağlantılar", "Görsel kart"][rawValue] }
+}
+
+/// Çalış sekmesinin alt sekmeleri
+enum CalisTab: Int, CaseIterable {
+    case today, plan, weight, solve, review, mock, stats
+    var title: String { ["Bugün", "Plan", "Ağırlık", "Soru çöz", "Tekrar", "Deneme", "İstatistik"][rawValue] }
 }
 
 enum TabKind: Hashable {
