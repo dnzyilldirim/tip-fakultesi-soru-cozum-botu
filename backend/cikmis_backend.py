@@ -866,6 +866,10 @@ def split_chunks(text: str) -> list[tuple[int, str]]:
     return out
 
 
+# PDF'lerin Wingdings/Symbol madde işaretleri (U+F0B7 vb., Unicode özel kullanım alanı): yazı tipi olmadan "?" görünür
+PUA = re.compile("[\ue000-\uf8ff]")
+
+
 def is_ghost(full: str) -> bool:
     """Metin katmanı neredeyse boş ya da birkaç karakterin tekrarı olan (görsel/taranmış) not."""
     return len({c for c in full.lower() if c.isalpha()}) < 20 or sum(c.isalpha() for c in full) < 150
@@ -913,7 +917,7 @@ def build_chunks(con, donem: int, modul: int, notes: list | None = None, target:
             con.executemany(
                 "INSERT INTO chunks (donem, modul, note_id, note_name, lesson, teacher, idx, page, text) VALUES (?,?,?,?,?,?,?,?,?)",
                 [(donem, tgt, n["id"], n["name"], prefix + lesson_name(n["name"]), teacher, k, pg, c)
-                 for k, (pg, c) in enumerate(split_chunks(t))])
+                 for k, (pg, c) in enumerate(split_chunks(PUA.sub("•", t)))])
             emit(type="index", stage="Ders notları parçalanıyor", done=i + 1, total=len(notes))
     con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (key, want))
     con.commit()
@@ -2033,6 +2037,34 @@ NOT PARAGRAFLARI:
 {paras}"""
 
 
+def card_complete(md: str) -> bool:
+    """5 başlığın hepsi var ve ret/kesilme metni yok."""
+    return all(f"### {i}" in md for i in range(1, 6)) and not re.search(r"(?i)güvenlik filtresi|yarıda kesildi|tamamlayamıyorum|can't help|cannot help", md)
+
+
+def card_with_fallback(main: dict, prompt: str) -> str:
+    """Ders kartı: önce seçili model (Opus). Yanıt reddedilir/yarım kalırsa (ör. variola gibi konularda güvenlik filtresi)
+    aynı istem Gemini API'ye, o da olmazsa Hydrogen'e gider."""
+    out = ""
+    try:
+        out = run_model(main, prompt)
+    except Exception as e:  # noqa: BLE001
+        log(f"ders kartı birincil model hatası: {e}")
+    if card_complete(out):
+        return out
+    emit(type="status", text="Kart tamamlanamadı, başka modelle yeniden yazılıyor…")
+    for alt in (None, {"provider": "gemini", "model": "gemini-4-hydrogen", "effort": "low"}):
+        try:
+            o2 = E.generate(prompt) if alt is None else run_model(alt, prompt)
+        except Exception as e:  # noqa: BLE001
+            log(f"ders kartı yedeği başarısız: {e}")
+            continue
+        if card_complete(o2):
+            return o2
+        out = o2 if len(o2) > len(out) else out
+    return out
+
+
 def make_cards_ai(con, ST, req: dict) -> dict:
     """Model ile boşluk doldurma kartları (Gemini API flash → yedek katılımcı). Tekrara girmemiş modelsiz kartların yerini alır."""
     from collections import Counter
@@ -2119,7 +2151,10 @@ BEKLENEN (çıkmış doğru şık ya da paragraf özü): {req.get('expected', ''
 PARAGRAF:
 {req.get('text', '')[:4000]}"""
         # Ders kartı Opus (kalite); açıklama ve değerlendirme önce Gemini API (ücretsiz, hızlı), olmazsa seçili model
-        out = run_model(main, prompt) if op == "card_ai" else rerank_call(main, prompt)
+        if op == "card_ai":
+            out = card_with_fallback(main, prompt)
+        else:
+            out = rerank_call(main, prompt)
         if op == "card_ai":
             out, moved = apply_card_moves(con, ST, req, out)
             if moved:

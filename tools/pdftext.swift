@@ -33,5 +33,7 @@ for i in 0..<doc.pageCount {
     guard let page = doc.page(at: i) else { print("\u{0C}"); continue }
     var s = page.string ?? ""
     if broken(s) { let o = ocr(page); if o.count > (s.count < 200 ? s.count : s.count / 2) { s = o } }
+    // Wingdings/Symbol madde işaretleri (özel kullanım alanı) → •
+    s = String(String.UnicodeScalarView(s.unicodeScalars.map { (0xE000...0xF8FF).contains($0.value) ? "•" : $0 }))
     print(s); print("\u{0C}")
 }
