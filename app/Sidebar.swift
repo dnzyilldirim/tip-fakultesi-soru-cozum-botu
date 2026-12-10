@@ -382,6 +382,7 @@ struct AccountsSettings: View {
                     Button(c == .ok ? "Yeniden giriş" : "Giriş yap") { state.login(s) }
                 }
             }
+            GeminiKeyRow()
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -525,5 +526,33 @@ struct AppearanceSettings: View {
         }
         .padding(20)
         .frame(width: 520)
+    }
+}
+
+
+/// Gemini API anahtarı: eşlemede anlamsal arama (embedding) için. Dosyada (yalnızca kullanıcı okur) tutulur, pakete girmez.
+struct GeminiKeyRow: View {
+    static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("CikmisCozucu/gemini_api_key")
+    @State private var key = ""
+    @State private var saved = FileManager.default.fileExists(atPath: GeminiKeyRow.url.path)
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(saved ? Color.green : Color.gray.opacity(0.4)).frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Gemini API anahtarı").font(.body.weight(.medium))
+                Text(saved ? "Anlamsal arama açık (soru–ders eşlemesi)" : "İsteğe bağlı · aistudio.google.com/apikey").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            SecureField(saved ? "kayıtlı" : "anahtar", text: $key).frame(width: 160)
+            Button(saved && key.isEmpty ? "Sil" : "Kaydet") {
+                let fm = FileManager.default
+                if key.isEmpty { try? fm.removeItem(at: Self.url); saved = false; return }
+                try? fm.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                fm.createFile(atPath: Self.url.path, contents: Data(key.trimmingCharacters(in: .whitespacesAndNewlines).utf8),
+                              attributes: [.posixPermissions: 0o600])
+                key = ""; saved = true
+            }
+        }
     }
 }

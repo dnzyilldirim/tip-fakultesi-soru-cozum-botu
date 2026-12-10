@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+import embed as E
 import webbrowser
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -1052,6 +1053,38 @@ def pick_from_list(pt: dict, items: list[tuple[str, str]], lessons: list[str], m
 
 
 # Eşleme eşikleri (tests/eval_index.py ile altın veride ayarlandı)
+def hybrid_index(con, ix, rows):
+    """Gemini API anahtarı varsa parça vektörlerini tamamlar ve anlamsal indeksi döndürür; yoksa None (Faz 1)."""
+    if not E.available():
+        return None
+    try:
+        E.ensure_vecs(con, rows, lambda d, t: emit(type="index", stage="Notlar anlamsal indeksleniyor", done=d, total=t))
+        vx = E.VecIndex(con, ix)
+        return vx if vx.ok else None
+    except Exception as e:  # noqa: BLE001
+        log(f"anlamsal indeks atlandı: {e}")
+        return None
+
+
+def query_vecs(con, texts: dict[str, str]) -> dict[str, list[float]]:
+    """Soru vektörleri (q_vecs önbelleği, metin özetine göre)."""
+    con.execute("CREATE TABLE IF NOT EXISTS q_vecs (h TEXT PRIMARY KEY, vec BLOB)")
+    hs = {q: DBM.text_hash(t or "") for q, t in texts.items()}
+    got = {r[0]: E.unpack(r[1]) for r in con.execute("SELECT h, vec FROM q_vecs")}
+    todo = sorted({h for h in hs.values() if h not in got})
+    by_h = {hs[q]: texts[q] for q in texts}
+    try:
+        for b in range(0, len(todo), 100):
+            part = todo[b:b + 100]
+            vs = E.embed_texts([by_h[h][:2000] for h in part], task="RETRIEVAL_QUERY")
+            con.executemany("INSERT OR REPLACE INTO q_vecs VALUES (?,?)", [(h, E.pack(v)) for h, v in zip(part, vs)])
+            con.commit()
+            got.update(zip(part, vs))
+    except Exception as e:  # noqa: BLE001
+        log(f"soru vektörleri eksik: {e}")
+    return {q: got[h] for q, h in hs.items() if h in got}
+
+
 def dedup_note_rows(rows: list[dict]) -> list[dict]:
     """Karakteri karakterine aynı kopya notları tekilleştirir (puanı bölüp marjı 1,00'e düşürüyorlar); daha uzun adlı olan kalır."""
     import hashlib
@@ -1104,6 +1137,7 @@ def cmd_index(req: dict):
     rows = dedup_note_rows([dict(r) for r in rows])
     ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
     lesson_of = {r["note_id"]: r["lesson"] for r in rows}
+    vx = hybrid_index(con, ix, rows)
     now = time.time()
     qs = []
     for ex in req.get("exams", []):
@@ -1131,6 +1165,7 @@ def cmd_index(req: dict):
         emit(type="done")
         return
     qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name, text_hash FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)}
+    qvecs = query_vecs(con, {q: qrows[q]["text"] for q in qs}) if vx else {}
 
     # 1) Modelsiz karar: modül (dönem sonu sınavlarında) + modül içindeki en iyi ders ve paragraf
     decided: dict[str, dict] = {}
@@ -1146,6 +1181,11 @@ def cmd_index(req: dict):
         for s_, nid, ci_ in ranked:
             mod_best.setdefault(ix.note_mod[nid], (s_, nid, ci_))
         inmod = [x for x in ranked if ix.note_mod[x[1]] == modul]
+        if vx and qid in qvecs and inmod:
+            # Faz 2: BM25 + anlamsal sıralama RRF ile birleşir; puan BM25'te kalır (marj: anlaşmazlık → modele sorulur)
+            bm = {nid: (s_, ci_) for s_, nid, ci_ in inmod}
+            fused = E.rrf(inmod, vx.rank_notes(qvecs[qid], {modul}))
+            inmod = [(bm.get(nid, (0.0, ci_))[0], nid, bm.get(nid, (0.0, ci_))[1]) for _, nid, ci_ in fused]
         if not ranked:
             decided[qid] = {"method": "disi" if multi else "yok"}
             continue

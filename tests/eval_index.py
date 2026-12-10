@@ -142,10 +142,18 @@ if __name__ == "__main__":
         ix = IX.DonemIndex(rows, k1=P["k1"], b=P["b"])
         g2 = [g for g in gold if g[4] in ("fixture", "etiket6") and g[3]]
         t1 = t8 = 0
-        for t, em, gm, gd, _ in g2:
+        vx = qv = None
+        if "--hybrid" in sys.argv:   # Faz 2: BM25 + Gemini embedding (RRF)
+            import embed as E  # noqa: E402
+            vx = CB.hybrid_index(con, ix, rows)
+            qv = CB.query_vecs(con, {str(i): g[0] for i, g in enumerate(g2)}) if vx else {}
+            print("anlamsal indeks:", "açık" if vx else "yok (anahtar/vektör eksik)")
+        for gi, (t, em, gm, gd, _) in enumerate(g2):
             q = ix.query_weights(t, P["opt_w"])
             ranked = ix.rank_notes(ix.chunk_scores(q), P["second_w"], q, P["title_w"], P["nb_w"])
             inmod = [x for x in ranked if ix.note_mod[x[1]] == gm]
+            if vx and str(gi) in qv:
+                inmod = E.rrf(inmod, vx.rank_notes(qv[str(gi)], {gm}))
             t1 += bool(inmod) and same_lesson(lesson_of[inmod[0][1]], gd)
             t8 += any(same_lesson(lesson_of[x[1]], gd) for x in inmod[:8])
         print(f"üretim: ders top-1 {t1}/{len(g2)} (%{100*t1/max(1,len(g2)):.1f}) · top-8 {t8}/{len(g2)} (%{100*t8/max(1,len(g2)):.1f})")
