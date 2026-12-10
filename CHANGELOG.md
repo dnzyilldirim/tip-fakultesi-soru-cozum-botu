@@ -3,7 +3,7 @@
 ## Yayınlanmamış
 
 ### Görsel kart ve sesli özet
-- Ders notu sayfasında etiketlerin üstüne kutu çizerek görsel kapatma kartı; ders kartını Türkçe sesle dinleme.
+- Ders notu sayfasında etiketlerin üstüne kutu çizerek (ya da "Etiketleri bul" ile otomatik) görsel kapatma kartı; ders kartını Türkçe sesle dinleme.
 
 ### Soru çalışması
 - Yeni "Soru çalışması" sekmesi: önce kendin çöz (şık seç, isteğe bağlı süre, A–E tuşları), hata türü, tekrar kutusu (Leitner), ders payına göre süreli deneme sınavı, istatistik (başarı, en zayıf dersler, son 14 gün). Plan zayıf dersleri öne alır.
@@ -12,7 +12,7 @@
 - Yeni "Ders öğrenme" sekmesi: ders kartı (hedefler, en çok çıkan 5 nokta, kısaltmalar, yarışan şıklar), bilgi kartları (aralıklı tekrar, Anki'ye aktarma), Beni sına, Okurken sor, dersler arası bağlantılar. Hepsi modelsiz; model yalnızca "Model ile…" düğmelerinde.
 
 ### Çalışma planı
-- Yeni "Çalışma planı" sekmesi: Bugün ekranı (açılışta günün planı), sınav tarihine göre otomatik plan, ders ağırlık tablosu (soru sayısı, yıllık ortalama, pay, eğilim, not yılı).
+- Yeni "Çalışma planı" sekmesi: Bugün ekranı (açılışta günün planı, tekrar bekleyen kart/soru sayısı), sınav tarihine göre otomatik plan, ders ağırlık tablosu (soru sayısı, yıllık ortalama, pay, eğilim, not yılı).
 
 ### Altyapı
 - Yerel veritabanı (SQLite): kayıtlı çözümler ve sohbetler veritabanına taşındı (eski dosyalar yedek olarak duruyor).
@@ -34,6 +34,7 @@
 - Soru şeridinde başka yıllarda da çıkmış sorular turuncu noktayla işaretlenir.
 
 ### Düzeltilenler
+- Tekrar eden / benzer soru grupları çok daha fazla eşleşme buluyor (toplu dosyalardaki kopyalar artık sayımı bozmuyor).
 - Eşleme: dönemdeki tüm modüllerin notlarıyla karşılaştırma (final/büt'te başka modül soruları ayrılır), konusu notlarda olmayan sorular zorla eşlenmez, Türkçe büyük harf/NFD dosya adları, bozuk kodlanmış ders adları.
 - İndeksleme: final/bütünlemedeki başka modül soruları ayrılır; eşleme–not bağlantısı kalıcı; bozuk metinli sayfalar OCR ile okunur.
 - Ayrıştırıcı: noktalamasız cevap anahtarı tabloları, "Soru 12:" biçimli çözümler, tek hücreye düşen tablo satırları, tekrar basılmış soru numaraları ve karma (kısmen taranmış) sayfalar.

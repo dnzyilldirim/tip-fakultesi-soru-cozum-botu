@@ -276,6 +276,7 @@ struct TodayView: View {
                         Button("Plan oluştur") { tab = 1 }.buttonStyle(.borderedProminent)
                     }
                 }
+                DueStrip()
                 if !late.isEmpty {
                     GroupBox(label: Label("Geciken (\(late.count))", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)) {
                         VStack(alignment: .leading) { ForEach(late) { PlanRow(item: $0) } }
@@ -408,6 +409,33 @@ struct WeightTable: View {
                     Button("Sorularını çöz") { state.practiceNote = id; state.section = .calisma }
                 }
             }
+        }
+    }
+}
+
+/// Bugün ekranında: tekrar zamanı gelen bilgi kartları ve sorular
+struct DueStrip: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        let _ = state.studyVersion
+        let cards = state.cards(note: nil, dueOnly: true).count
+        let qs = state.dueQuestionIDs().count
+        if cards + qs > 0 {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.clockwise.circle").foregroundStyle(.blue)
+                if cards > 0 {
+                    Button("\(cards) bilgi kartı tekrar bekliyor") {
+                        state.learnTab = 1; state.section = .ders
+                    }.buttonStyle(.link)
+                }
+                if qs > 0 {
+                    Button("\(qs) soru tekrar bekliyor") {
+                        UserDefaults.standard.set(1, forKey: "practiceTab"); state.section = .calisma
+                    }.buttonStyle(.link)
+                }
+                Spacer()
+            }
+            .padding(10).background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 }
