@@ -365,21 +365,21 @@ struct FlashcardsView: View {
                     }
                     if showBack {
                         let pv = state.reviewPreview(c)
-                        HStack(spacing: 12) {
+                        GlassGroup(spacing: 12) {
                             ForEach(Array(["Bilmedim", "Zor", "Bildim"].enumerated()), id: \.offset) { g, t in
                                 VStack(spacing: 2) {
                                     Text(pv[g]).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                                    if g == 2 {
-                                        Button(t) { next(c, g) }.keyboardShortcut(KeyEquivalent(Character("\(g + 1)")), modifiers: []).buttonStyle(.borderedProminent)
-                                    } else {
-                                        Button(t) { next(c, g) }.keyboardShortcut(KeyEquivalent(Character("\(g + 1)")), modifiers: [])
-                                    }
+                                    Button { next(c, g) } label: { Text(t).frame(minWidth: 70) }
+                                        .keyboardShortcut(KeyEquivalent(Character("\(g + 1)")), modifiers: [])
+                                        .glassButton(prominent: g == 2).tint(g == 0 ? .red : g == 1 ? .orange : .accentColor).controlSize(.large)
                                 }
                             }
                         }
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                         Text("1 · 2 · 3 tuşları; üstte bir sonraki tekrar (FSRS). ⌘Z: son tekrarı geri al.").font(.caption2).foregroundStyle(.secondary)
                     } else {
-                        Button("Cevabı göster") { showBack = true }.keyboardShortcut(.space, modifiers: []).buttonStyle(.borderedProminent)
+                        Button { withAnimation(Theme.snappy) { showBack = true } } label: { Text("Cevabı göster").frame(minWidth: 120) }
+                            .keyboardShortcut(.space, modifiers: []).glassButton(prominent: true).controlSize(.large)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -340,7 +340,7 @@ struct SummarySection: View {
                                  compact: true)
                 }
             }
-            .background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .cardSurface()
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -523,7 +523,7 @@ struct AppearanceSettings: View {
             | Boyut | 4–6 µm | 8–10 µm |
             """)
             .frame(height: 210)
-            .background(Color.gray.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .cardSurface()
         }
         .padding(20)
         .frame(width: 520)

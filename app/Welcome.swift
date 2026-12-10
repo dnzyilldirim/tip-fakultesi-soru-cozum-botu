@@ -242,7 +242,7 @@ struct WelcomeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(Color.gray.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                .cardSurface()
             }
         }
     }

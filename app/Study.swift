@@ -108,10 +108,11 @@ struct SmartTile: View {
     let icon: String
     let color: Color
     let count: Int?
+    @State private var hover = false
 
     var body: some View {
         let on = state.section == .calis && state.calisTab == tab.rawValue
-        Button { state.calisTab = tab.rawValue; state.section = .calis } label: {
+        Button { withAnimation(Theme.snappy) { state.calisTab = tab.rawValue; state.section = .calis } } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? color : .white)
@@ -123,10 +124,17 @@ struct SmartTile: View {
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(on ? AnyShapeStyle(color) : AnyShapeStyle(.quaternary.opacity(0.6)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .background {
+                if on { Color.clear.glassSurface(12, tint: color, interactive: true) }
+                else { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hover ? 0.09 : 0.05)) }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(on ? 0 : 0.08), lineWidth: Theme.hairline))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .scaleEffect(hover && !on ? 1.015 : 1)
+            .animation(Theme.snappy, value: hover)
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 
@@ -148,10 +156,8 @@ struct LessonPane: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Picker("", selection: $state.learnTab) {
-                    ForEach(LearnTab.order, id: \.self) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                GlassTabBar(items: LearnTab.order.map { ($0.rawValue, $0.title) }, selection: $state.learnTab, compact: true)
+                    .fixedSize()
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
@@ -210,22 +216,25 @@ struct NoteReader: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if isPDF {
-                    Picker("", selection: $asText) { Text("PDF").tag(false); Text("Metin").tag(true) }
-                        .pickerStyle(.segmented).labelsHidden().frame(width: 140)
+                    GlassTabBar(items: [(false, "PDF"), (true, "Metin")], selection: $asText, compact: true)
                 }
                 if asText || !isPDF {
-                    Button { fontSize = max(11, fontSize - 1) } label: { Image(systemName: "textformat.size.smaller") }.buttonStyle(.borderless)
-                    Button { fontSize = min(24, fontSize + 1) } label: { Image(systemName: "textformat.size.larger") }.buttonStyle(.borderless)
+                    HStack(spacing: 8) {
+                        Button { fontSize = max(11, fontSize - 1) } label: { Image(systemName: "textformat.size.smaller") }.buttonStyle(.borderless)
+                        Text("\(Int(fontSize))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button { fontSize = min(24, fontSize + 1) } label: { Image(systemName: "textformat.size.larger") }.buttonStyle(.borderless)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 5).glassCapsule()
                 }
                 Spacer()
-                if !hot.isEmpty {
+                if !hot.isEmpty { HStack(spacing: 8) {
                     Button { jump(-1, hot, paras, isPDF) } label: { Image(systemName: "chevron.left") }.buttonStyle(.borderless)
                         .keyboardShortcut(.leftArrow, modifiers: .command).help("Önceki soru çıkan yer (⌘←)")
                     Text(hotIdx >= 0 ? "\(hotIdx + 1)/\(hot.count) soru çıkan yer" : "\(hot.count) soru çıkan yer")
                         .font(.caption.monospacedDigit()).foregroundStyle(.orange)
                     Button { jump(1, hot, paras, isPDF) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless)
                         .keyboardShortcut(.rightArrow, modifiers: .command).help("Sonraki soru çıkan yer (⌘→)")
-                }
+                }.padding(.horizontal, 10).padding(.vertical, 5).glassCapsule(tint: .orange.opacity(0.15)) }
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             Divider()

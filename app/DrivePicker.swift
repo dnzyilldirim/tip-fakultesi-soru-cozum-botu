@@ -32,7 +32,7 @@ struct DriveFolderPicker: View {
                 }.controlSize(.small)
             }
             .padding(8)
-            .background(Color.gray.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            .cardSurface()
 
             // Yol çubuğu
             if !path.isEmpty {

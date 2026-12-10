@@ -82,6 +82,12 @@ struct MarkdownView: NSViewRepresentable {
         .me { margin: 1.6em 0 .8em auto; max-width: 80%; width: fit-content; padding: .6em .9em; border-radius: 14px;
                background: color-mix(in srgb, #3b82f6 18%, transparent); white-space: normal; }
         .typing { color: color-mix(in srgb, CanvasText 45%, transparent); font-style: italic; }
+        body:not(.compact) { max-width: 740px; margin: 0 auto; }
+        .callout { margin: 1.2em 0; padding: .2em 1.1em .6em; border-radius: 14px;
+                   border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+                   background: color-mix(in srgb, var(--c) 7%, transparent); }
+        .callout > h3 { border-bottom-color: color-mix(in srgb, var(--c) 35%, transparent); color: color-mix(in srgb, var(--c) 75%, CanvasText); }
+        .callout.gold { --c: #d4a017; } .callout.exam { --c: #3b82f6; }
         .ph { color: color-mix(in srgb, CanvasText 45%, transparent); text-align: center; margin-top: 30vh; }
         </style>
         <script>\(js)</script>
@@ -98,6 +104,24 @@ struct MarkdownView: NSViewRepresentable {
           const md = (p.md || '').replace(/^>\\s*\\[!(IMPORTANT|NOTE|TIP|WARNING|CAUTION)\\]\\s*$/gm, '>');
           const atBottom = (window.innerHeight + window.scrollY) >= document.body.scrollHeight - 40;
           document.body.innerHTML = md.trim() ? marked.parse(md) : '<div class="ph">' + (p.ph || '') + '</div>';
+          // "Sınav Mantığı" ve "Altın Kural" bölümlerini vurgu kartına al
+          document.querySelectorAll('h3').forEach(h => {
+            const t = h.textContent;
+            const cls = t.includes('Altın Kural') ? 'gold' : t.includes('Sınav Mantığı') ? 'exam' : null;
+            if (!cls) return;
+            const box = document.createElement('div'); box.className = 'callout ' + cls;
+            h.parentNode.insertBefore(box, h);
+            let n = h; while (n && !(n !== h && /^H[1-3]$/.test(n.tagName))) { const nx = n.nextElementSibling; box.appendChild(n); n = nx; }
+          });
+          // Bölüm içindeki "Altın Kural" satırı (ve hemen ardındaki liste)
+          document.querySelectorAll('p, li').forEach(el => {
+            if (!el.textContent.includes('Altın Kural') || el.closest('.callout')) return;
+            const host = el.tagName === 'LI' ? el.closest('ul, ol') : el;
+            const box = document.createElement('div'); box.className = 'callout gold';
+            host.parentNode.insertBefore(box, host);
+            const nx = host.nextElementSibling; box.appendChild(host);
+            if (host.tagName === 'P' && nx && /^(UL|OL)$/.test(nx.tagName)) box.appendChild(nx);
+          });
           if ((atBottom && p.follow) || p.sk !== window.__sk) { window.__sk = p.sk; if (p.sk) window.scrollTo(0, document.body.scrollHeight); }
         }
         window.addEventListener('resize', () => { if (window.__p && window.__p.compact) render(window.__p); });

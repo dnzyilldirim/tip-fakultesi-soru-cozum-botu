@@ -49,7 +49,7 @@ struct OcclusionEditor: View {
                 Text("Şekil/tablo olan sayfada, gizlenecek etiketlerin üstüne fareyle kutu çiz. Tekrarda kutular kapalı gelir.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if let p = path {
+                if let p = path { HStack(spacing: 8) {
                     let n = NotePDF.pageCount(p)
                     Button { go(-1) } label: { Image(systemName: "chevron.left") }.disabled(page == 0)
                     Text("s. \(page + 1)/\(n)" + (hot.contains(page) ? " 🔥" : "")).monospacedDigit()
@@ -60,8 +60,8 @@ struct OcclusionEditor: View {
                     Button { autoBoxes() } label: { Label("Etiketleri bul", systemImage: "text.viewfinder") }
                         .help("Sayfadaki kısa yazıları (şekil etiketleri) otomatik kutular; istemediğin kutuya tıklayıp sil")
                     Button("Geri al") { _ = rects.popLast() }.disabled(rects.isEmpty)
-                    Button("Kart olarak kaydet (\(rects.count))") { save() }.buttonStyle(.borderedProminent).disabled(rects.isEmpty)
-                }
+                    Button("Kart olarak kaydet (\(rects.count))") { save() }.glassButton(prominent: true).disabled(rects.isEmpty)
+                }.controlSize(.small).padding(.horizontal, 10).padding(.vertical, 5).glassCapsule() }
             }
             if !saved.isEmpty { Text(saved).font(.caption).foregroundStyle(.green) }
             if path != nil, let img {
@@ -156,7 +156,7 @@ struct OcclusionReview: View {
         if let f, let img = NotePDF.image(card.back, page: f.page) {
             VStack(spacing: 6) {
                 HStack {
-                    Toggle("Hepsini gizle, sırayla sor", isOn: $sequential).toggleStyle(.switch).controlSize(.small)
+                    Toggle("Hepsini gizle, sırayla sor", isOn: $sequential.animation(Theme.snappy)).toggleStyle(.switch).controlSize(.small)
                     if sequential && !revealed {
                         Text("\(min(step, f.rects.count))/\(f.rects.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         Button("Aç") { step += 1 }.controlSize(.small).keyboardShortcut(.rightArrow, modifiers: [])

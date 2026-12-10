@@ -262,6 +262,7 @@ struct QuestionCard: View {
     let onReveal: () -> Void
     let onNext: () -> Void
     @State private var err: ErrorType?
+    @State private var hoverOpt: String?
     @State private var struck = Set<String>()   // elenen şıklar (üstü çizili)
 
     var body: some View {
@@ -280,7 +281,7 @@ struct QuestionCard: View {
                 Divider()
                 if !revealed {
                     HStack {
-                        Button("Cevabı göster") { onReveal(); err = nil }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [])
+                        Button("Cevabı göster") { withAnimation(Theme.snappy) { onReveal(); err = nil } }.glassButton(prominent: true).controlSize(.large).keyboardShortcut(.return, modifiers: [])
                         Text("Şıkka tıkla ya da A–E · ele: sağ tık ya da ⌥A–E").font(.caption).foregroundStyle(.secondary)
                     }
                 } else { revealPanel }
@@ -310,20 +311,26 @@ struct QuestionCard: View {
         let isKey = revealed && q.key == o.0
         let isWrong = revealed && choice == o.0 && q.key != nil && q.key != o.0
         let out = struck.contains(o.0) && !isKey
-        return Button { if !revealed { choice = o.0; struck.remove(o.0) } } label: {
-            HStack(alignment: .top, spacing: 8) {
-                Text(o.0).font(.callout.weight(.bold)).frame(width: 22, height: 22)
-                    .background(choice == o.0 ? Color.accentColor.opacity(0.3) : Color.secondary.opacity(0.12), in: Circle())
+        let picked = choice == o.0
+        return Button { if !revealed { withAnimation(Theme.snappy) { choice = o.0; struck.remove(o.0) } } } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Text(o.0).font(.callout.weight(.bold)).frame(width: 26, height: 26)
+                    .foregroundStyle(isKey || isWrong || picked ? Color.white : .primary)
+                    .background(isKey ? Color.green : isWrong ? Color.red : picked ? Color.accentColor : Color.primary.opacity(0.08), in: Circle())
                 Text(o.1).font(.body).multilineTextAlignment(.leading)
                     .strikethrough(out).foregroundStyle(out ? .secondary : .primary)
                 Spacer()
                 if isKey { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 if isWrong { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
             }
-            .padding(6)
-            .background(isKey ? Color.green.opacity(0.12) : isWrong ? Color.red.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(isKey ? Color.green.opacity(0.12) : isWrong ? Color.red.opacity(0.1) : picked ? Color.accentColor.opacity(0.1)
+                        : hoverOpt == o.0 && !revealed ? Color.primary.opacity(0.05) : .clear,
+                        in: RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous))
             .contentShape(Rectangle())
+            .animation(Theme.snappy, value: revealed)
         }.buttonStyle(.plain)
+        .onHover { hoverOpt = $0 ? o.0 : (hoverOpt == o.0 ? nil : hoverOpt) }
         .contextMenu { Button(struck.contains(o.0) ? "Elemeyi geri al" : "Şıkkı ele (⌥\(o.0))") { toggleStrike(o.0) } }
     }
 
@@ -354,7 +361,7 @@ struct QuestionCard: View {
             }
         }
         HStack {
-            Button("Sonraki") { onNext() }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [])
+            Button("Sonraki") { onNext() }.glassButton(prominent: true).keyboardShortcut(.return, modifiers: [])
             if let n = q.noteID {
                 Button("Ders kartı") { state.openLearn(n, tab: .card) }
                 Button("Isı haritası") { state.openHeatmap(noteID: n) }

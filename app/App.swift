@@ -81,12 +81,9 @@ struct SectionBar: View {
     @EnvironmentObject var state: AppState
     var body: some View {
         HStack(spacing: 10) {
-            Picker("", selection: Binding(get: { state.section == .cozum ? 0 : 1 },
-                                          set: { if $0 == 0 { state.section = .cozum } else { state.enterStudy() } })) {
-                Label("Çözüm", systemImage: "text.book.closed").tag(0)
-                Label("Çalışma", systemImage: "graduationcap").tag(1)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            GlassTabBar(items: [(0, "Çözüm"), (1, "Çalışma")],
+                        selection: Binding(get: { state.section == .cozum ? 0 : 1 },
+                                           set: { if $0 == 0 { state.section = .cozum } else { state.enterStudy() } }), compact: true)
             Spacer()
             if state.section != .cozum {
                 Text("Dönem \(state.donem) · Modül \(state.modul)").font(.caption).foregroundStyle(.secondary)
@@ -320,7 +317,7 @@ struct ChatInput: View {
                 .focused($focused)
                 .onSubmit(send)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .cardSurface(12, fill: Color.primary.opacity(0.06))
             Button(action: send) {
                 Image(systemName: state.chatting ? "ellipsis.circle.fill" : "arrow.up.circle.fill").font(.system(size: 24))
             }
