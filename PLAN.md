@@ -34,14 +34,16 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 - [x] 23 Okurken sor — not paragrafı seç → açıklama yanda.
 - [x] 24 Dersler arası bağlantılar — ortak kavramlar, ön koşul önerileri.
 
-## Sabah — Neon ile kusursuzlaştırma (kullanıcı isteği, 11 Ara)
+## Sabah — model ile kusursuzlaştırma (kullanıcı isteği, 11 Ara; model: yalnızca Opus)
 Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçirilecek. Hedef: **tüm oranlar %90 üstü.**
-- [ ] N1 Modül sınavlarında ders eşlemesi: ders düzeyinde %72 (modelsiz; DB'de `tests/check_db_lessons.py` ile %61, emin etiketlerde %69 — 6 soru yanlışlıkla "yok"; aynı-grup oylaması denendi, fayda yok), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
+- [~] N1 Modül sınavlarında ders eşlemesi: Opus + modülün tüm ders listesi (`remap_opus`) altın veride %90 (139/153); M1–M3 uygulandı, M4–M6 sürüyor. Önceki durum: ders düzeyinde %72 (modelsiz; DB'de `tests/check_db_lessons.py` ile %61, emin etiketlerde %69 — 6 soru yanlışlıkla "yok"; aynı-grup oylaması denendi, fayda yok), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
 - [ ] N2 Final/büt modül ayrımı: 61/80 → Neon ile belirsizler; final/büt ders eşlemesi.
 - [ ] N3 Tekrar grupları: bu gece modelsiz aynı %58→%95 (kesinlik %76), benzer %36→%61 (kesinlik %89). Kalan: Neon doğrulaması / zincirleme (union-find) kesinlik kaybı.
 - [ ] N4 Bu gece kurulan özelliklerin algoritmaları (aşağıdaki "Sabah sorulacaklar").
 
 ### Sabah sorulacaklar (düşük kalanlar / kullanıcı kararı gerekenler)
+- Sayım kuralı (`solid` görünümü): son 4 yıl, final/büt yok, 160+ soruluk derleme yok, tekrar grubu başına 1, yalnızca Opus ya da belirgin idf. Haftalık dosyalar (Hafta N, D3M2H1…H8) sayılıyor: gerçekten o yılın sınavı mı, çok yıllık derleme mi?
+- Opus "hiçbiri" oranı: M2 %18, M3 %32 → bu sorular ısı haritasına girmiyor. Not listesi eksik mi (2029 yedek notlar), yoksa gerçekten modül dışı mı?
 - Plan (25): okuma süresi = parça sayısı × 5 dk (15–120), çözme = soru × 1,5 dk, tekrar +1/+4 gün. Bu katsayılar sana uyuyor mu? Ders sırası "çok soru çıkan önce" mi, müfredat sırası mı olsun?
 - Ağırlık (17): "süren/biten konu" = notun yılı (2030 ✓ / 2029 eski). Elle "bitti" işaretlemek ister misin?
 - Cevap anahtarı yalnızca M3'te var (1327 soru); M1/M2/M4/M5/M6'da 0. Ders kartının "doğru cevap olanlar" bölümü ve Beni sına'nın çıkmış soruları bu modüllerde boş → sabah: çözülmüş cevaplar mı kullanılsın, yoksa Gemini anahtar mı çıkarsın?
