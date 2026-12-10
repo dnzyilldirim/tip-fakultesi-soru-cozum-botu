@@ -35,6 +35,22 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
 extension AppState {
     /// study komutunu çalıştırır; tek olay türünü döndürür
+    /// Arka plan işi: aynı anahtarla ikinci kez başlamaz; durum jobs[key]'de, bitince jobResult[key]
+    func runJob(_ key: String, _ op: String, note: String, _ extra: [String: Any] = [:], onEvent: @escaping ([String: Any]) -> Void = { _ in }) {
+        guard jobs[key] == nil else { return }
+        jobs[key] = "Başlıyor…"; jobResult[key] = nil
+        study(op, note: note, extra) { [weak self] e in
+            guard let self else { return }
+            switch e["type"] as? String {
+            case "status": self.jobs[key] = e["text"] as? String ?? self.jobs[key]
+            case "error": self.jobResult[key] = "⚠️ " + (e["text"] as? String ?? "hata")
+            case "done": self.jobs[key] = nil; self.studyVersion += 1
+            default: break
+            }
+            onEvent(e)
+        }
+    }
+
     func study(_ op: String, note: String?, _ extra: [String: Any] = [:], onEvent: @escaping ([String: Any]) -> Void) {
         var req: [String: Any] = ["op": op, "donem": donem, "modul": modul]
         if let n = note { req["note_id"] = n }
@@ -85,8 +101,8 @@ struct LessonCardView: View {
     let lesson: String
     @State private var card: [String: Any]?
     @State private var ai: String?
-    @State private var aiRunning = false
-    @State private var aiStatus = ""
+    private var aiRunning: Bool { state.jobs["card:\(noteID)"] != nil }
+    private var aiStatus: String { state.jobs["card:\(noteID)"] ?? "" }
     @ObservedObject private var speaker = Speaker.shared
 
     /// Sesli okuma metni: model kartı varsa o, yoksa modelsiz kartın hedefleri + en çok çıkan noktalar + kısaltmalar
@@ -143,6 +159,7 @@ struct LessonCardView: View {
             .padding(compact ? 12 : 20).frame(maxWidth: 920, alignment: .leading)
         }
         .onDisappear { if speaker.speaking { Speaker.shared.toggle("") } }
+        .onChange(of: state.studyVersion) { _, _ in ai = state.meta("cardai_\(noteID)") ?? state.jobResult["card:\(noteID)"] }
         .onAppear {
             ai = state.meta("cardai_\(noteID)")
             // Kart yoksa model hazırsa kendiliğinden oluşturulur (bir kez; sonra kayıtlı kart açılır)
@@ -188,16 +205,11 @@ struct LessonCardView: View {
     }
 
     func runAI() {
-        aiRunning = true
         let hints = ((card?["top"] as? [[String: Any]]) ?? []).map { "\($0["text"] as? String ?? "") (\($0["count"] as? Int ?? 0) soru)" }.joined(separator: " | ")
-        state.study("card_ai", note: noteID, ["lesson": lesson, "hints": hints]) { e in
-            switch e["type"] as? String {
-            case "status": aiStatus = e["text"] as? String ?? ""
-            case "markdown": ai = e["markdown"] as? String; if let a = ai { state.setMeta("cardai_\(noteID)", a) }
-            case "error": ai = "⚠️ " + (e["text"] as? String ?? "hata")
-            case "done": aiRunning = false
-            default: break
-            }
+        let st = state, nid = noteID
+        // Sekme değişse de sürer; sonuç meta'ya yazılır, görünüm studyVersion ile tazelenir
+        state.runJob("card:\(nid)", "card_ai", note: nid, ["lesson": lesson, "hints": hints]) { e in
+            if e["type"] as? String == "markdown", let a = e["markdown"] as? String { st.setMeta("cardai_\(nid)", a) }
         }
     }
 }
@@ -275,8 +287,8 @@ struct FlashcardsView: View {
     let lesson: String
     @State private var allModule = false
     @State private var showBack = false
-    @State private var status = ""
-    @State private var busy = false
+    private var busy: Bool { state.jobs["cards:\(noteID)"] != nil }
+    private var status: String { state.jobs["cards:\(noteID)"] ?? state.jobResult["cards:\(noteID)"] ?? "" }
 
     var body: some View {
         let _ = state.studyVersion
@@ -336,17 +348,11 @@ struct FlashcardsView: View {
     func next(_ c: Flashcard, _ g: Int) { state.review(c, grade: g); showBack = false }
 
     func generate() {
-        busy = true; status = "Kartlar üretiliyor…"
-        // Model varsa (Gemini API ya da bağlı bir model) model kartları; yoksa modelsiz
+        // Model varsa (Gemini API ya da bağlı bir model) model kartları; yoksa modelsiz. Sekme değişse de sürer.
         let ai = !state.availableProviders.isEmpty || FileManager.default.fileExists(atPath: GeminiKeyRow.url.path)
-        state.study(ai ? "make_cards_ai" : "make_cards", note: noteID, ["lesson": lesson]) { e in
-            switch e["type"] as? String {
-            case "status": status = e["text"] as? String ?? status
-            case "cards": status = "\(e["added"] as? Int ?? 0) yeni kart eklendi."
-            case "error": status = "⚠️ " + (e["text"] as? String ?? "")
-            case "done": busy = false; state.studyVersion += 1
-            default: break
-            }
+        let st = state, key = "cards:\(noteID)"
+        state.runJob(key, ai ? "make_cards_ai" : "make_cards", note: noteID, ["lesson": lesson]) { e in
+            if e["type"] as? String == "cards" { st.jobResult[key] = "\(e["added"] as? Int ?? 0) yeni kart eklendi." }
         }
     }
 }

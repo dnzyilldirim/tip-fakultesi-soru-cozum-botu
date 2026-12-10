@@ -631,6 +631,9 @@ final class AppState: ObservableObject {
 
     // MARK: Otomatik derleme (arka plan)
     /// NotebookLM'de "D<d> M<m>" defteri olan ve hiç derlenmemiş modüller sırayla arka planda derlenir. Açılışta ve 30 dk'da bir bakılır.
+    /// Süren uzun işler (ders kartı, bilgi kartı üretimi): görünümden bağımsız; sekme değişse de sürer. anahtar → durum
+    @Published var jobs: [String: String] = [:]
+    @Published var jobResult: [String: String] = [:]
     @Published var bgCompiling: [Int]?
     @Published var bgStatus = ""
     private var autoStarted = false
