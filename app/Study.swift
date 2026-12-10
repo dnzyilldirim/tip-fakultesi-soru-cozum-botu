@@ -149,7 +149,7 @@ struct LessonPane: View {
                 }
                 Spacer()
                 Picker("", selection: $state.learnTab) {
-                    ForEach(LearnTab.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                    ForEach(LearnTab.order, id: \.self) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
             }
@@ -157,6 +157,7 @@ struct LessonPane: View {
             Divider()
             Group {
                 switch LearnTab(rawValue: state.learnTab) ?? .card {
+                case .note: NoteReader(noteID: noteID, lesson: name)
                 case .heat: HeatPane(noteID: noteID, lesson: name)
                 case .card: LessonCardView(noteID: noteID, lesson: name)
                 case .flash: FlashcardsView(noteID: noteID, lesson: name)
@@ -184,5 +185,60 @@ struct PaneTitle<Trailing: View>: View {
             trailing
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
+    }
+}
+
+
+/// Ders notunu doğrudan okuma: PDF (soru çıkmış yerler işaretli) ya da düz metin
+struct NoteReader: View {
+    @EnvironmentObject var state: AppState
+    let noteID: String
+    let lesson: String
+    @State private var asText = false
+    @AppStorage("readerFontSize") private var fontSize = 15.0
+    var body: some View {
+        let name = DB.shared.query("SELECT note_name FROM chunks WHERE note_id = ? LIMIT 1", [noteID]).first?["note_name"] as? String ?? ""
+        let isPDF = name.lowercased().hasSuffix(".pdf")
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if isPDF {
+                    Picker("", selection: $asText) { Text("PDF").tag(false); Text("Metin").tag(true) }
+                        .pickerStyle(.segmented).labelsHidden().frame(width: 140)
+                }
+                if asText || !isPDF {
+                    Button { fontSize = max(11, fontSize - 1) } label: { Image(systemName: "textformat.size.smaller") }.buttonStyle(.borderless)
+                    Button { fontSize = min(24, fontSize + 1) } label: { Image(systemName: "textformat.size.larger") }.buttonStyle(.borderless)
+                }
+                Spacer()
+                if isPDF && !asText { Text("Turuncu: soru çıkmış yerler").font(.caption).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            Divider()
+            if isPDF && !asText {
+                HeatPDF()
+                    .onAppear { state.openNoteWithHeat(noteID, lesson: lesson, page: nil) }
+                    .onChange(of: noteID) { _, n in state.openNoteWithHeat(n, lesson: lesson, page: nil) }
+            } else {
+                ScrollView {
+                    let paras = state.paraHeat(noteID)
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(paras.enumerated()), id: \.offset) { _, p in
+                            VStack(alignment: .leading, spacing: 4) {
+                                if p.page > 0 || p.count > 0 {
+                                    HStack(spacing: 6) {
+                                        if p.page > 0 { Text("s. \(p.page)").font(.caption2).foregroundStyle(.tertiary) }
+                                        if p.count > 0 { Text("\(p.count) soru").font(.caption2.weight(.semibold)).foregroundStyle(.orange) }
+                                    }
+                                }
+                                Text(p.text).font(.system(size: fontSize)).lineSpacing(3).textSelection(.enabled)
+                            }
+                            .padding(.leading, 8)
+                            .overlay(alignment: .leading) { if p.count > 0 { Rectangle().fill(Color.orange.opacity(0.6)).frame(width: 3) } }
+                        }
+                    }
+                    .padding(20).frame(maxWidth: 820, alignment: .leading)
+                }
+            }
+        }
     }
 }

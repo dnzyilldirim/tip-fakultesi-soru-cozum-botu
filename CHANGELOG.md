@@ -6,6 +6,9 @@
 - Eşleme Faz 1: çift token (6+8 harf), büyük harfli 3 harfli kısaltmalar, ders adı ağırlığı 2, kopya ve metinsiz (görsel) not ayıklama, modele 6–8 aday + not kesiti, belirsizlik eşiği 1,55. Modelsiz ders isabeti %69,1 → %72,9.
 - Eşleme Faz 2: Ayarlar → Hesaplar'a Gemini API anahtarı girilirse soru–ders eşlemesi BM25 + anlamsal arama (RRF) ile yapılır; anahtar yoksa Faz 1 aynen çalışır.
 - Bilgi kartları model ile yazılıyor (ayırt edici bilgiye boşluk; çıkmışlarda sorulan bilgi önce); Beni sına cevabı modelle de değerlendiriliyor.
+- Çalışma → ders → "Not" sekmesi: ders notunu doğrudan oku (PDF, soru çıkmış yerler turuncu; ya da büyütülebilir düz metin).
+- Hepsini çöz: Durdur süren çözümleri de keser. Ders kartı/bilgi kartı üretimi sekme değişse de arka planda sürer.
+- PDF madde işaretleri (Wingdings) artık "?" görünmüyor.
 - Doğru cevap önceliği: 5 aşamalı çözüm (NotebookLM dâhil) → PDF anahtarı → model cevabı (anahtarsız sorular için, "model cevabı" diye gösterilir). Çözüm yapılınca aynı sorunun kopyalarına da yayılır.
 - Aralıklı tekrar FSRS-4.5 (kartlar ve sorular).
 - Metni okunamayan görsel slayt notları yazı tanımayla okunuyor; şıkları ayrılamayan sorular modelle bölünüyor; önkoşul önerisinde başka modülün oturum numarası karşılaştırılmıyor.

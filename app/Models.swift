@@ -99,8 +99,10 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 /// Öğren sekmesinin alt sekmeleri (hepsi soldaki ortak ders listesini kullanır)
 enum LearnTab: Int, CaseIterable {
-    case heat, card, flash, quiz, read, links, image
-    var title: String { ["Isı haritası", "Ders kartı", "Bilgi kartları", "Beni sına", "Okurken sor", "Bağlantılar", "Görsel kart"][rawValue] }
+    case heat, card, flash, quiz, read, links, image, note
+    var title: String { ["Isı haritası", "Ders kartı", "Bilgi kartları", "Beni sına", "Okurken sor", "Bağlantılar", "Görsel kart", "Not"][rawValue] }
+    /// Seçicide gösterim sırası (ham değerler kayıtlı ayarlar için sabit kalır)
+    static let order: [LearnTab] = [.note, .card, .heat, .flash, .quiz, .read, .links, .image]
 }
 
 /// Çalış sekmesinin alt sekmeleri
