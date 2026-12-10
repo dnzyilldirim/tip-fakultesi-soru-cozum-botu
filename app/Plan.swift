@@ -54,8 +54,8 @@ extension AppState {
             """, [donem, modul])
         var by: [String: [String: Any]] = [:]
         for r in rows { if let id = r["id"] as? String { by[id] = r } }
-        let notes = DB.shared.query("SELECT note_id AS id, MAX(lesson) AS lesson, COUNT(*) AS c FROM chunks WHERE donem = ? AND modul = ? GROUP BY note_id",
-                                    [donem, modul])
+        let notes = DB.shared.query("SELECT note_id AS id, MAX(lesson) AS lesson, COUNT(*) AS c FROM chunks WHERE donem = ? AND (modul = ? OR (modul = ? AND note_id IN (SELECT note_id FROM solid WHERE donem = ? AND modul = ?))) GROUP BY note_id",
+                                    [donem, modul, 100 + modul, donem, modul])
         let total = Double(max(1, by.values.reduce(0) { $0 + ($1["n"] as? Int ?? 0) }))
         let ny = Double(max(1, years.count))
         return notes.map { r in
@@ -77,7 +77,8 @@ extension AppState {
     }
 
     /// "Farmakoloji s2) Klinik…" → "Farmakoloji"
-    static func branch(of lesson: String) -> String {
+    static func branch(of lesson0: String) -> String {
+        let lesson = lesson0.replacingOccurrences(of: #"^\[\d{4}\]\s*"#, with: "", options: .regularExpression)
         if let r = lesson.range(of: #"\s+s\d"#, options: .regularExpression) { return String(lesson[..<r.lowerBound]) }
         return String(lesson.split(separator: " ").first ?? "")
     }

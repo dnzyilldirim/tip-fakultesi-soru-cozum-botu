@@ -49,7 +49,7 @@ class Ctx:
 
     def __init__(self, con: sqlite3.Connection, donem: int):
         self.con, self.donem = con, donem
-        rows = con.execute("SELECT note_id, lesson, modul, idx, page, text FROM chunks WHERE donem = ?", (donem,)).fetchall()
+        rows = con.execute("SELECT note_id, lesson, modul, idx, page, text FROM chunks WHERE donem = ? AND modul < 100", (donem,)).fetchall()
         self.chunks: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
         self.lesson: dict[str, str] = {}
         self.modul: dict[str, int] = {}
@@ -94,7 +94,7 @@ class Ctx:
             if h in seen:
                 continue
             seen.add(h)
-            out.append(dict(id=qid, text=text or "", key=(key or sol or "").strip()[:1].upper(), year=yr, exam=en, q_index=qi, chunk=ci))
+            out.append(dict(id=qid, uq=h, text=text or "", key=(key or sol or "").strip()[:1].upper(), year=yr, exam=en, q_index=qi, chunk=ci))
         return out
 
     def _has_sol(self) -> bool:

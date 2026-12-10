@@ -1,5 +1,10 @@
 # Değişiklikler
 
+## Geliştirme (yerel)
+### Düzeltilenler
+- Güncel notlarda karşılığı olmayan modül soruları 2028 ders notlarından eşleniyor ("[2028] …" dersleri; M3'te +25 soru).
+- Ders kartı: örnek kartlardan çıkarılan biçim kuralları, kesin sayım satırı; modelin bulduğu yanlış eşlenmiş sorular otomatik doğru derse taşınıyor.
+
 ## Yayınlanmamış
 
 ### Görsel kart ve sesli özet

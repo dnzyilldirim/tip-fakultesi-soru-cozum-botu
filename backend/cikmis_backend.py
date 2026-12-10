@@ -649,6 +649,43 @@ def module_notes(donem: int, modul: int) -> list[dict]:
     return out
 
 
+def year_notes(donem: int, modul: int, year: int) -> list[dict]:
+    """Belirli bir yılın (ör. 2028) ders notları, yalnızca o yıl klasöründen (yedek yıl yok). Kalıcı önbellek."""
+    cache = CACHE / f"notes_d{donem}_m{modul}_{year}.json"
+    if cache.exists():
+        return json.loads(cache.read_text())
+    import contextlib
+    emit(type="status", text=f"Drive'da {year} ders notları aranıyor…")
+    sc = drive()
+    exts = (".pdf", ".pptx", ".ppt", ".docx", ".doc")
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            items, _ = S.discover_sources(sc, donem, modul, year, None, None, False, True, True, True, False)
+        out = [{"id": it.file_id, "name": it.name, "mime": it.mime_type, "year": year} for it in items
+               if it.category == "not" and Path(it.name).suffix.lower() in exts]
+    except Exception:
+        # Eski yıl düzeni: "d3 2028" → "2028 notlar" → "D3 M3 ders notları" → (alt klasörler) dosyalar
+        FOLDER = "application/vnd.google-apps.folder"
+        yf = dict(year_folders(sc, donem)).get(year)
+        if not yf:
+            raise
+        top = next((f for f in sc.ls(yf["id"]) if f.get("mimeType") == FOLDER and "not" in f["name"].lower()), None)
+        mod = top and next((f for f in sc.ls(top["id"]) if f.get("mimeType") == FOLDER
+                            and re.search(rf"\bm\s*{modul}\b|mod[üu]l\s*{modul}\b", f["name"].lower())), None)
+        if not mod:
+            raise
+        out, stack = [], [(mod["id"], 0)]
+        while stack:
+            fid, d = stack.pop()
+            for f in sc.ls(fid):
+                if f.get("mimeType") == FOLDER and d < 3:
+                    stack.append((f["id"], d + 1))
+                elif Path(f["name"]).suffix.lower() in exts:
+                    out.append({"id": f["id"], "name": f["name"], "mime": f.get("mimeType", ""), "year": year})
+    cache.write_text(json.dumps(out, ensure_ascii=False))
+    return out
+
+
 def drive_reference(donem: int, modul: int, query: str, prefer_id: str | None = None) -> tuple[str, dict]:
     notes = module_notes(donem, modul)
     if not notes:
@@ -817,10 +854,12 @@ def split_chunks(text: str) -> list[tuple[int, str]]:
     return out
 
 
-def build_chunks(con, donem: int, modul: int) -> int:
-    """Modülün ders notlarını parçalayıp chunks tablosuna yazar (not listesi değişmediyse dokunmaz)."""
-    notes = module_notes(donem, modul)
-    key = f"chunks_{donem}_{modul}_v2"
+def build_chunks(con, donem: int, modul: int, notes: list | None = None, target: int | None = None, prefix: str = "") -> int:
+    """Modülün ders notlarını parçalayıp chunks tablosuna yazar (not listesi değişmediyse dokunmaz).
+    notes/target/prefix: eski yıl notları için (ör. 2028 notları modul=100+m, ders adı "[2028] …")."""
+    notes = notes if notes is not None else module_notes(donem, modul)
+    tgt = target if target is not None else modul
+    key = f"chunks_{donem}_{tgt}_v2"
     want = ",".join(sorted(n["id"] for n in notes))
     got = con.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
     if got and got[0] == want:
@@ -842,14 +881,14 @@ def build_chunks(con, donem: int, modul: int) -> int:
             log(f"not okunamadı {n['name']}: {e}")
             return n, ""
 
-    con.execute("DELETE FROM chunks WHERE donem=? AND modul=?", (donem, modul))
+    con.execute("DELETE FROM chunks WHERE donem=? AND modul=?", (donem, tgt))
     with cf.ThreadPoolExecutor(6) as ex:
         for i, (n, t) in enumerate(ex.map(load, notes)):
             tm = TEACHER_PAT.search(t[:5000])
             teacher = tm.group(1).strip() if tm else ""
             con.executemany(
                 "INSERT INTO chunks (donem, modul, note_id, note_name, lesson, teacher, idx, page, text) VALUES (?,?,?,?,?,?,?,?,?)",
-                [(donem, modul, n["id"], n["name"], lesson_name(n["name"]), teacher, k, pg, c)
+                [(donem, tgt, n["id"], n["name"], prefix + lesson_name(n["name"]), teacher, k, pg, c)
                  for k, (pg, c) in enumerate(split_chunks(t))])
             emit(type="index", stage="Ders notları parçalanıyor", done=i + 1, total=len(notes))
     con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (key, want))
@@ -1022,7 +1061,7 @@ def cmd_index(req: dict):
     for r in DBM.rows(con, "SELECT DISTINCT lesson FROM chunks WHERE lesson LIKE '%Ã%' OR lesson LIKE '%Ä%' OR lesson LIKE '%Å%'"):
         con.execute("UPDATE chunks SET lesson=? WHERE lesson=?", (fix_mojibake(r["lesson"]), r["lesson"]))
     con.commit()
-    rows = [r for r in DBM.rows(con, "SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=?", (donem,))
+    rows = [r for r in DBM.rows(con, "SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=? AND modul < 100", (donem,))
             if not DBM.broken(r["text"])]
     if not any(r["modul"] == modul for r in rows):
         raise RuntimeError("Ders notu parçası yok (Drive'da bu modülün notu bulunamadı)")
@@ -1252,10 +1291,12 @@ def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float
     return out
 
 
-def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus", "gemini")):
+def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus", "gemini"), lesson_mod: int | None = None,
+                  only: set | None = None):
     """Modül sınavı sorularını tekrar grubuna göre toplar. → (ix, todo grupları, temsilci soru listesi, dersler, ders→not)"""
     import indexer as IX
-    rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=?", (donem,))]
+    lm0 = lesson_mod if lesson_mod is not None else modul
+    rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=? AND (modul < 100 OR modul = ?)", (donem, lm0))]
     rows = [{**r, "lesson": fix_mojibake(r["lesson"] or "")} for r in rows]
     ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
     qs = con.execute("""SELECT q.id, q.text, q.exam_name, q.exam_year, COALESCE(g.gid, q.text_hash, q.id) AS uq, m.method
@@ -1264,11 +1305,15 @@ def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus",
     groups: dict[str, list] = {}
     for q in qs:
         groups.setdefault(q[4], []).append(q)
-    todo = {k: v for k, v in groups.items() if redo or any(x[5] not in keep for x in v)}
-    lessons = sorted({r["lesson"] for r in rows if r["modul"] == modul})
+    if only:
+        todo = {k: v for k, v in groups.items() if all(x[5] in only for x in v)}
+    else:
+        todo = {k: v for k, v in groups.items() if redo or any(x[5] not in keep for x in v)}
+    lm = lesson_mod if lesson_mod is not None else modul
+    lessons = sorted({r["lesson"] for r in rows if r["modul"] == lm})
     notes_of: dict[str, list[str]] = {}
     for r in rows:
-        if r["modul"] == modul and r["note_id"] not in notes_of.get(r["lesson"], []):
+        if r["modul"] == lm and r["note_id"] not in notes_of.get(r["lesson"], []):
             notes_of.setdefault(r["lesson"], []).append(r["note_id"])
     reps = [(k, max(v, key=lambda x: len(x[1] or ""))[1] or "") for k, v in todo.items()]
     return ix, todo, reps, lessons, notes_of
@@ -1313,6 +1358,25 @@ def cmd_remap_opus(req: dict):
     build_groups(con, donem, modul)
     emit(type="remap", modul=modul, asked=len(reps), answered=len(picks), lessons=n_ok, none=n_none)
     emit(type="done")
+
+def cmd_old_notes(req: dict):
+    """Güncel notlarda karşılığı olmayan ("yok") modül sınavı soruları için eski yıl (ör. 2028) notlarından ders seçtirir.
+    Eski notlar modul=100+m ile tutulur (dönem indeksine, ders listesine girmez); soru alan eski dersler "[2028] …" adıyla görünür."""
+    donem, modul, year = int(req["donem"]), int(req["modul"]), int(req.get("year", 2028))
+    pt = (req.get("participants") or [{"provider": "claude", "model": "opus", "effort": "low"}])[0]
+    con = DBM.connect(CACHE)
+    notes = year_notes(donem, modul, year)
+    emit(type="status", text=f"{year}: {len(notes)} not")
+    build_chunks(con, donem, modul, notes=notes, target=100 + modul, prefix=f"[{year}] ")
+    ix, todo, reps, lessons, notes_of = remap_prepare(con, donem, modul, lesson_mod=100 + modul, only={"yok"})
+    emit(type="status", text=f"{len(reps)} soru, {len(lessons)} eski ders modele soruluyor")
+    picks = pick_from_list(pt, reps, lessons, maxlen=600, batch_n=60)
+    ok, none = remap_apply(con, ix, todo, {k: v for k, v in picks.items() if v >= 0}, lessons, notes_of,
+                           "opus" if pt.get("provider") == "claude" else "gemini")
+    build_groups(con, donem, modul)
+    emit(type="old_notes", notes=len(notes), asked=len(reps), mapped=ok, none=sum(1 for v in picks.values() if v < 0))
+    emit(type="done")
+
 
 def cmd_groups(donem: int, modul: int):
     con = DBM.connect(CACHE)
@@ -1572,6 +1636,18 @@ Selamlaşma ya da giriş cümlesi yazma; doğrudan "### 1." başlığıyla başl
 - Mutlaka bir Markdown karşılaştırma tablosu ya da oklu akış şeması.
 - Sonunda 1-2 maddelik "Sınavın Altın Kuralı".
 
+BİÇİM (iyi örnek kartlardan çıkarılan kurallar):
+- Anahtar terim, sayı ve cevapları **kalın** yaz; alt öğeleri iç içe madde yap; her madde tek bilgi.
+- Sayısal değerleri (doz, yüzde, eşik, oran) notta geçtiği gibi koru.
+- Karıştırılan çiftleri "A ↔ B", tetikleyicileri "ipucu → **cevap**", mekanizmaları "X → Y → Z" biçiminde yaz.
+- Bölüm 2'de klasik çeldiriciyi soru kalıbıyla ver ("Hangisi … değildir?" → cevap).
+- Bölüm 3'teki sayıyı aşağıdaki SAYIM satırından al, kendin sayma; kalıpları numaralı yaz.
+- Bölüm 5 tablosu 3-5 sütunlu, en çok soru üreten sınıflamayı kapsasın; tablodan sonra tek satır oklu akış.
+
+YANLIŞ EŞLEME: Listedeki bir soru bu dersin konusu değilse kartta onu kullanma, sayıma katma; kartın EN SONUNA tek satır ekle:
+<!--KAYDIR: #3=Doğru dersin adı; #7=Doğru dersin adı-->
+(Ders adlarını AYNI MODÜLÜN DERSLERİ listesinden aynen seç; emin değilsen yazma. Hepsi bu dersse satırı hiç yazma.)
+
 {priority}
 
 DERS: {lesson}
@@ -1579,7 +1655,12 @@ DERS: {lesson}
 KÜRSÜ / DERS NOTU REFERANSI (NotebookLM):
 {reference}
 
-BU DERSTEN ÇIKMIŞ SORULAR (son 4 yıl, aynı soru bir kez; doğru cevap biliniyorsa yanında):
+AYNI MODÜLÜN DERSLERİ:
+{lessons}
+
+SAYIM: {stats}
+
+BU DERSTEN ÇIKMIŞ SORULAR (2026-2029, aynı soru bir kez; doğru cevap biliniyorsa yanında):
 {questions}"""
 
 
@@ -1589,10 +1670,10 @@ def lesson_card_prompt(con, req: dict, ST) -> str:
     ctx = ST.Ctx(con, d)
     qs = ctx.questions(nid)
     lines = []
-    for q in qs[:30]:
+    for i, q in enumerate(qs[:30], 1):
         stem, opts = ST.options(q["text"])
         ans = f" → Doğru: {q['key']}) {opts.get(q['key'], '')}" if q["key"] and q["key"] in opts else ""
-        lines.append(f"- [{q['year']}] {stem[:220]}" + (" | " + " ".join(f"{k}) {v[:40]}" for k, v in opts.items()) if opts else "") + ans)
+        lines.append(f"- #{i} [{q['year']}] {stem[:220]}" + (" | " + " ".join(f"{k}) {v[:40]}" for k, v in opts.items()) if opts else "") + ans)
     qtext = "\n".join(lines) or "(bu derse eşlenmiş çıkmış soru yok)"
     try:
         reference, _ = get_reference({**req, "note_id": nid}, lesson, CARD_NLM.format(lesson=lesson, questions=qtext[:6000]))
@@ -1601,7 +1682,54 @@ def lesson_card_prompt(con, req: dict, ST) -> str:
         reference = ""
     if not reference.strip():
         reference = "\n".join(ctx.clean(nid, t) for _, _, t in ctx.chunks.get(nid, []))[:40000]
-    return CARD5.format(priority=PRIORITY, lesson=lesson, reference=reference[:40000], questions=qtext)
+    yrs = DBM.rows(con, "SELECT uq, COUNT(DISTINCT exam_year) n, GROUP_CONCAT(DISTINCT exam_year) y FROM solid WHERE note_id=? GROUP BY uq", (nid,))
+    allyrs = sorted({y for r in yrs for y in (r["y"] or "").split(",") if y})
+    stats = (f"{len(yrs)} benzersiz soru; yıllar: {', '.join(allyrs) or '-'}; "
+             f"{sum(1 for r in yrs if r['n'] > 1)} tanesi birden çok yılda çıktı")
+    return CARD5.format(priority=PRIORITY, lesson=lesson, reference=reference[:40000], questions=qtext,
+                        stats=stats, lessons="\n".join(f"- {x}" for x in module_lessons(con, nid)) or "-")
+
+
+def module_lessons(con, nid: str) -> list[str]:
+    """Notun modülündeki güncel ders adları (eski yıl notları dâhil değil)."""
+    r = DBM.rows(con, "SELECT donem, modul FROM chunks WHERE note_id=? LIMIT 1", (nid,))
+    if not r:
+        return []
+    d, m = r[0]["donem"], r[0]["modul"] % 100
+    return [x["lesson"] for x in DBM.rows(con, "SELECT DISTINCT lesson FROM chunks WHERE donem=? AND modul=? ORDER BY lesson", (d, m))]
+
+
+def apply_card_moves(con, ST, req: dict, md: str) -> tuple[str, int]:
+    """Kartın sonundaki <!--KAYDIR: #n=Ders--> satırına göre yanlış eşlenmiş soruları doğru derse taşır.
+    Kart metninden satırı siler. → (temiz kart, taşınan soru sayısı)"""
+    m = re.search(r"<!--\s*KAYDIR:(.*?)-->", md, re.S)
+    if not m:
+        return md, 0
+    clean = (md[:m.start()] + md[m.end():]).rstrip()
+    nid = req.get("note_id")
+    qs = ST.Ctx(con, int(req.get("donem", 3))).questions(nid)[:30]
+    r = DBM.rows(con, "SELECT donem, modul FROM chunks WHERE note_id=? LIMIT 1", (nid,))
+    if not r:
+        return clean, 0
+    d, mo = r[0]["donem"], r[0]["modul"] % 100
+    notes = {x["lesson"]: x["note_id"] for x in DBM.rows(con, "SELECT lesson, MIN(note_id) note_id FROM chunks WHERE donem=? AND modul=? GROUP BY lesson", (d, mo))}
+    norm = lambda t: re.sub(r"[^a-z0-9çğıöşü]+", " ", (t or "").lower()).split()
+    moved = 0
+    for no, name in re.findall(r"#(\d+)\s*=\s*([^;]+)", m.group(1)):
+        i = int(no) - 1
+        if not (0 <= i < len(qs)):
+            continue
+        want = set(norm(name))
+        best = max(notes, key=lambda L: len(want & set(norm(L))) / max(1, len(want)), default=None)
+        if not best or len(want & set(norm(best))) / max(1, len(want)) < 0.6 or notes[best] == nid:
+            continue
+        qids = [x["qid"] for x in DBM.rows(con, "SELECT qid FROM solid WHERE note_id=? AND uq=?", (nid, qs[i]["uq"]))]
+        for q in qids:
+            con.execute("UPDATE mappings SET note_id=?, lesson=?, chunk_idx=0, method='opus', date=? WHERE qid=?",
+                        (notes[best], best, time.time(), q))
+        moved += len(qids) and 1
+    con.commit()
+    return clean, moved
 
 
 def cmd_study(req: dict):
@@ -1639,7 +1767,12 @@ BEKLENEN (çıkmış doğru şık ya da paragraf özü): {req.get('expected', ''
 ÖĞRENCİ CEVABI: {req.get('answer', '')}
 PARAGRAF:
 {req.get('text', '')[:4000]}"""
-        emit(type="markdown", markdown=run_model(main, prompt))
+        out = run_model(main, prompt)
+        if op == "card_ai":
+            out, moved = apply_card_moves(con, ST, req, out)
+            if moved:
+                emit(type="status", text=f"{moved} soru doğru derse taşındı")
+        emit(type="markdown", markdown=out)
     emit(type="done")
 
 
@@ -1668,10 +1801,10 @@ def main():
             cmd_download(args[0], args[1])
         elif cmd == "study":
             cmd_study(json.loads(sys.stdin.read()))
-        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus"):
+        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes"):
             req = json.loads(sys.stdin.read())
             {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,
-             "index": cmd_index, "remap_opus": cmd_remap_opus}[cmd](req)
+             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes}[cmd](req)
         else:
             raise SystemExit(f"bilinmeyen komut: {cmd}")
     except Exception as e:  # noqa: BLE001
