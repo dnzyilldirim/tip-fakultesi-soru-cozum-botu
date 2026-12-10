@@ -604,6 +604,7 @@ def part_label(pt: dict) -> str:
 
 
 def run_model(pt: dict, prompt: str, on_delta=None) -> str:
+    prompt = prompt.replace("\x00", "")
     prov, model, effort = pt.get("provider", "gemini"), pt.get("model"), pt.get("effort")
     if prov == "claude":
         return run_claude(prompt, effort or "medium", on_delta, model=model or "opus")
@@ -1010,6 +1011,7 @@ Yalnızca sorudaki ana konu/etken adayların HİÇBİRİNE ait değilse 0 yaz.
 
 def rerank_call(pt: dict | None, prompt: str) -> str:
     """Aday seçimi: Gemini API (gemini-3.5-flash, tekrar denemeli) varsa önce o; hata/yoğunlukta seçili katılımcıya (ör. Opus) düşer."""
+    prompt = prompt.replace("\x00", "")   # PDF/OCR metnindeki boş bayt alt süreç argümanını bozuyor
     if E.available():
         try:
             return E.generate(prompt)
