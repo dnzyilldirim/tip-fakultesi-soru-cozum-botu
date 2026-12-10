@@ -50,6 +50,7 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 - Beni sına (22) modelsiz puan = anahtar terim kapsaması; anlamı ölçmez. Neon değerlendirmesi düğmede.
 - Soru çalışması: şık ayrıştırma (küçük harf "a)" desteğiyle) M1 %98, M2 %86, M3 %88, M4 %93, M5 %95, M6 %85 (≥4 şık). Kalan ~%10 PDF'te gör'e düşüyor. Cevabı bilinmeyen sorularda "kendin işaretle". Deneme süresi soru başına 1,2 dk, ders payıyla orantılı seçim — doğru mu?
 - Görsel kart (21): "Etiketleri bul" Vision OCR ile kısa yazıları kutular (≤4 kelime, üst %12 hariç); fazlası tıklayıp silinir. Gerçek şekillerde denenmedi.
+- Gemini İstek 7 (öğrenme çıktısı kalite denetimi, kısa) `handoff/claude-istek.md`'ye eklendi — sabah onaylarsan çalıştırılır.
 - Bağlantılar (24): eşik 0.08 kosinüs; "önce oku" = önceki modül ya da aynı branşta önceki oturum. Doğruluğu ölçülmedi.
 
 ## Soru çalışması + deneme (kullanıcı isteğiyle bu gece temeli kuruldu; "Soru çalışması" sekmesi)
