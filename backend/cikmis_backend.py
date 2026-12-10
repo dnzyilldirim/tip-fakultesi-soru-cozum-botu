@@ -1330,7 +1330,7 @@ def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float
 
 
 def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus", "gemini"), lesson_mod: int | None = None,
-                  only: set | None = None):
+                  only: set | None = None, multi: bool = False):
     """Modül sınavı sorularını tekrar grubuna göre toplar. → (ix, todo grupları, temsilci soru listesi, dersler, ders→not)"""
     import indexer as IX
     lm0 = lesson_mod if lesson_mod is not None else modul
@@ -1339,7 +1339,7 @@ def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus",
     ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
     qs = con.execute("""SELECT q.id, q.text, q.exam_name, q.exam_year, COALESCE(g.gid, q.text_hash, q.id) AS uq, m.method
                         FROM questions q LEFT JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni' LEFT JOIN mappings m ON m.qid = q.id
-                        WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = 0""", (donem, modul)).fetchall()
+                        WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = ?""", (donem, modul, int(multi))).fetchall()
     groups: dict[str, list] = {}
     for q in qs:
         groups.setdefault(q[4], []).append(q)
