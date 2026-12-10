@@ -5,7 +5,7 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 
 ## Altyapı
 - [x] 2 Yerel veritabanı (SQLite, arka uçta `sqlite3`) — tablolar: questions, solutions, attempts, chunks, mappings, cards, plan. Mevcut solutions/ önbelleği buraya taşınır. Uygulama veriye arka uç komutlarıyla erişir. (Not: kayıtlı çözüm okuma/yazma hız için DB.swift ile doğrudan; ağır sorgular arka uçta. JSON dosyaları yedek olarak kaldı.)
-- [x] 4 Görev bazlı model seçimi — task→model eşlemesi (indeksleme: Gemini 4 Carbon low, çözüm/özet/sohbet: Gemini 4 Neon low, çelişki: Orchestrator). Ayarlar'da "Görev modelleri" sekmesi. Claude varsayılan olarak kapalı.
+- [x] 4 Görev bazlı model seçimi — task→model eşlemesi (indeksleme: Gemini 4 Neon low (kullanıcı isteği; önce Carbon idi), çözüm/özet/sohbet: Gemini 4 Neon low, çelişki: Orchestrator). Ayarlar'da "Görev modelleri" sekmesi. Claude varsayılan olarak kapalı.
 - [x] 1 Modül indeksleme — modüldeki tüm çıkmışları ayrıştır; her soruyu `drive_reference` ile (model yok) ders + not paragrafına eşle; sonuç veritabanına. Sınıflandırma belirsizse ucuz Gemini modeli.
 - [x] 3 Tüm sınavı önceden çözme — sınav başına "hepsini çöz" kuyruğu, arka planda.
 - [x] 5 Ayrıştırıcı testleri — örnek PDF metinleriyle (Gemini fixture hazırlar) otomatik test.
@@ -19,7 +19,7 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 
 ## Öncelikli (kullanıcı isteği) — 1'e bağlı
 - [ ] 18 Not ısı haritası — soru çıkmış paragraflar renkli, soru sayısıyla.
-- [ ] 15 Tekrar eden sorular — yıllar arası benzer soruları grupla.
+- [~] 15 Tekrar eden sorular — yıllar arası benzer soruları grupla.
 - [ ] 16 Benzer sorular — çözülen sorunun konusunun diğer yıllardaki soruları.
 
 ## Planlama (öncelikli)

@@ -155,7 +155,7 @@ final class AppState: ObservableObject {
         }
         var fallback: Participant {
             switch self {
-            case .index: return Participant(provider: "gemini", model: "gemini-4-carbon", effort: "low", enabled: true)
+            case .index: return Participant(provider: "gemini", model: "gemini-4-neon", effort: "low", enabled: true)
             case .conflict: return Participant(provider: "gemini", model: "gemini-pro-orchestrator-neon", effort: "medium", enabled: true)
             default: return Participant(provider: "gemini", model: "gemini-4-neon", effort: "low", enabled: true)
             }
@@ -550,7 +550,7 @@ final class AppState: ObservableObject {
     /// mapped: işlenmiş (eşli + modül dışı), outside: Final/Büt'teki başka modül soruları
     func indexStats() -> (questions: Int, mapped: Int, outside: Int) {
         let r = DB.shared.query("""
-            SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method = 'disi' THEN 1 ELSE 0 END) AS o
+            SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method IN ('disi', 'yok') THEN 1 ELSE 0 END) AS o
             FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem = ? AND q.modul = ?
             """, [donem, modul]).first ?? [:]
         return (r["q"] as? Int ?? 0, r["m"] as? Int ?? 0, r["o"] as? Int ?? 0)
@@ -600,7 +600,8 @@ final class AppState: ObservableObject {
     /// İndeksleme sırası: modüle özgü sınavlar (0), dönem sonu final/büt (1), toplu dosyalar (2)
     static func examRank(_ f: ExamFile) -> Int {
         if f.year == "Toplu" { return 2 }
-        return f.name.range(of: #"(?i)final|büt|but"#, options: .regularExpression) != nil ? 1 : 0
+        let n = f.name.lowercased(with: Locale(identifier: "tr")).folding(options: .diacriticInsensitive, locale: Locale(identifier: "tr"))
+        return n.range(of: #"final|\bbut|butunleme"#, options: .regularExpression) != nil ? 1 : 0
     }
 
     /// force: daha önce ayrıştırılmış sınavları da yeniden ayrıştır ("Yenile")
@@ -618,7 +619,7 @@ final class AppState: ObservableObject {
         let live = { self.donem == d && self.modul == m }
         let st = indexStats()
         // İndeksleyici sürümü değiştiyse (ör. v2: eşleme şeması/modül dışı) eşlemeler baştan kurulur
-        let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["chunks_\(d)_\(m)_v2"]).isEmpty
+        let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["index_v6_\(d)_\(m)"]).isEmpty
         let force = force || stale
         if list.isEmpty && st.mapped >= st.questions && !force { indexing = false; return }
         Task { @MainActor in
@@ -626,8 +627,8 @@ final class AppState: ObservableObject {
             if st.mapped < st.questions || force {
                 // Yarıda kalmış eşlemeleri tamamla ("Yenile"de hepsini tazele)
                 self.indexStatus = "Eşlemeler tamamlanıyor…"
-                await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": [], "remap": force ? "all" : "missing",
-                                                         "participants": self.taskPayload(.index)]) { e in
+                await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": [], "remap": force ? (stale ? "keep_model" : "all") : "missing",
+                                                         "modules": self.modules(for: d), "participants": self.taskPayload(.index)]) { e in
                     if live(), e["type"] as? String == "index" {
                         self.indexStatus = "\(e["stage"] as? String ?? "") \(e["done"] as? Int ?? 0)/\(e["total"] as? Int ?? 0)"
                     }
@@ -661,7 +662,7 @@ final class AppState: ObservableObject {
                 guard !payload.isEmpty else { continue }
                 let prefix = "\(done)/\(list.count) sınav · "
                 await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": payload,
-                                                         "participants": self.taskPayload(.index)]) { e in
+                                                         "modules": self.modules(for: d), "participants": self.taskPayload(.index)]) { e in
                     guard live() else { return }
                     switch e["type"] as? String {
                     case "index": self.indexStatus = prefix + "\(e["stage"] as? String ?? "") \(e["done"] as? Int ?? 0)/\(e["total"] as? Int ?? 0)"

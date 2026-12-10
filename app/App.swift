@@ -113,6 +113,9 @@ struct TrustBar: View {
                     Text(t.answer.map { "Anahtar \(k) · Çözüm \($0)" } ?? "Anahtar \(k)")
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
+                if t.label == .notInNote, let l = t.lesson, t.noteID == nil {
+                    Text("Başka modül: \(l)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if let ny = t.noteYear, let qy = t.questionYear, ny != qy {
                     Label("Soru \(qy), not \(ny)", systemImage: "calendar.badge.exclamationmark")
                         .font(.caption).foregroundStyle(abs(ny - qy) >= 2 ? .orange : .secondary)

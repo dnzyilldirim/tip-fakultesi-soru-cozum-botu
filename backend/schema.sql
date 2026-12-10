@@ -72,3 +72,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 
 -- Anahtar-değer ayarlar / meta (sınav tarihi, şema sürümü vb.)
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+
+-- Tekrar eden / benzer soru grupları (madde 15–16). kind: ayni (aynı soru) | benzer (aynı kavram)
+CREATE TABLE IF NOT EXISTS qgroups (qid TEXT, gid TEXT, kind TEXT, PRIMARY KEY (qid, kind));
+CREATE INDEX IF NOT EXISTS g_gid ON qgroups(gid);

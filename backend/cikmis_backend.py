@@ -744,7 +744,18 @@ def lesson_name(note_name: str) -> str:
     return re.sub(r"\s+", " ", n).strip(" -_")
 
 
-MULTI_MODULE = re.compile(r"final|b[uü]t|b[uü]t[uü]nleme|tüm|tum ", re.I)
+_MULTI = re.compile(r"final|\bbut|butunleme|\btum\b")
+
+
+class _Multi:
+    """Dönem sonu (çok modüllü) sınav adı mı? Türkçe büyük harf ('FİNAL', 'BÜT') için önce normalize edilir."""
+    @staticmethod
+    def search(name: str):
+        import indexer as IX
+        return _MULTI.search(IX.norm(name or ""))
+
+
+MULTI_MODULE = _Multi()
 
 
 def split_chunks(text: str) -> list[tuple[int, str]]:
@@ -883,26 +894,61 @@ def answer_from_expl(expl: str) -> str | None:
     return m.group(1) if m else None
 
 
+CANDIDATES = """Tıp fakültesi sınav soruları ve her biri için ADAY DERS NOTLARI var. Her sorunun hangi adayın konusu olduğunu seç.
+Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
+<soru kimliği>: <aday numarası>
+Adayların hiçbiri sorunun konusu değilse 0 yaz.
+
+{items}"""
+
+
+def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]]) -> dict[str, int]:
+    """items: (qid, metin, aday adları) → {qid: seçilen aday sırası (0 tabanlı) | -1 hiçbiri}. 50'şerli, kısa metin."""
+    out: dict[str, int] = {}
+    for b in range(0, len(items), 50):
+        batch = items[b:b + 50]
+        keys = {f"S{b + i + 1}": it for i, it in enumerate(batch)}
+        body = "\n\n".join(f"{k}: {' '.join(t.split())[:260]}\n" + "\n".join(f"  {j + 1}) {c}" for j, c in enumerate(cands))
+                            for k, (_, t, cands) in keys.items())
+        try:
+            ans = run_model(pt, CANDIDATES.format(items=body))
+        except Exception as e:  # noqa: BLE001
+            log(f"aday seçimi başarısız: {e}")
+            continue
+        for m in re.finditer(r"(S\d+)\s*[:\-]\s*(\d+)", ans):
+            k, j = m.group(1), int(m.group(2)) - 1
+            if k in keys and -1 <= j < len(keys[k][2]):
+                out[keys[k][0]] = j
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=min(b + 50, len(items)), total=len(items))
+    return out
+
+
+# Eşleme eşikleri (tests/eval_index.py ile altın veride ayarlandı)
+IX_PARAMS = dict(k1=1.6, b=0.6, opt_w=1.0, second_w=0.35, own_bias=0.85, title_w=1.0, nb_w=0.3)
+MOD_MARGIN_ASK = 1.4      # dönem sonu sorusunda iki modülün puanı bu orandan yakınsa modele sor
+LESSON_MARGIN_ASK = 1.15  # modül içinde iki dersin puanı bu orandan yakınsa aday olur…
+LESSON_ASK_MAX = 250      # …ama token için yalnızca en belirsiz 250 benzersiz soru modele gider (~5 kısa çağrı)
+MOD_ASK_MAX = 250         # dönem sonu sorularında da en belirsiz 250 benzersiz soru (~5 kısa çağrı)
+
+
 def cmd_index(req: dict):
+    import indexer as IX
     donem, modul = int(req["donem"]), int(req["modul"])
     con = DBM.connect(CACHE)
-    build_chunks(con, donem, modul)
-    ci = ChunkIndex(con, donem, modul)
-    if not ci.rows:
+    # Dönemin tüm modüllerinin notları: soru başka modülünse bunu notlarla anlamak için (model gerekmez)
+    mods = sorted({int(m) for m in req.get("modules") or []} | {modul})
+    for m in mods:
+        try:
+            build_chunks(con, donem, m)
+        except Exception as e:  # noqa: BLE001
+            log(f"M{m} notları hazırlanamadı: {e}")
+    rows = [r for r in DBM.rows(con, "SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=?", (donem,))
+            if not DBM.broken(r["text"])]
+    if not any(r["modul"] == modul for r in rows):
         raise RuntimeError("Ders notu parçası yok (Drive'da bu modülün notu bulunamadı)")
+    ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
+    lesson_of = {r["note_id"]: r["lesson"] for r in rows}
     now = time.time()
-    # Modüle özgü sınavın sorusu "başka modül" olamaz: modelin 0 dediklerini idf ile en yakın derse bağla (model çağrısı yok)
-    for r in DBM.rows(con, """SELECT q.id, q.text, q.exam_name FROM mappings m JOIN questions q ON q.id = m.qid
-                             WHERE q.donem=? AND q.modul=? AND m.method='disi'""", (donem, modul)):
-        if MULTI_MODULE.search(r["exam_name"] or ""):
-            continue
-        sc = ci.score(r["text"])
-        best_s, best_n = ci.rank_notes(sc)[0]
-        ch = ci.best_chunk(sc, best_n)
-        if ch:
-            con.execute("UPDATE mappings SET note_id=?, chunk_idx=?, lesson=?, teacher=?, score=?, method='idf', date=? WHERE qid=?",
-                        (best_n, ch["idx"], ch["lesson"], ch["teacher"], best_s, now, r["id"]))
-    con.commit()
     qs = []
     for ex in req.get("exams", []):
         for q in ex.get("questions", []):
@@ -917,77 +963,202 @@ def cmd_index(req: dict):
     con.commit()
     if req.get("remap") == "missing":
         qs = [r["id"] for r in DBM.rows(con, "SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem=? AND q.modul=? AND m.qid IS NULL", (donem, modul))]
+    elif req.get("remap") == "keep_model":
+        # Modelin verdiği kararlar korunur (yeniden token harcanmaz); geri kalanı modelsiz yeniden kurulur
+        qs = [r["id"] for r in DBM.rows(con, """SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
+                                               WHERE q.donem=? AND q.modul=? AND (m.method IS NULL OR m.method != 'model')""", (donem, modul))]
     elif req.get("remap"):
         qs = [r["id"] for r in DBM.rows(con, "SELECT id FROM questions WHERE donem=? AND modul=?", (donem, modul))]
-    qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name, text_hash FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)} if qs else {}
-    texts = {k: r["text"] for k, r in qrows.items()}
-
-    ambiguous, results, outside_idf = [], {}, set()
-    for i, qid in enumerate(qs):
-        sc = ci.score(texts[qid])
-        ranked = ci.rank_notes(sc)
-        best_s, best_n = ranked[0]
-        second = ranked[1][0] if len(ranked) > 1 else 0.0
-        margin = best_s / second if second > 0 else (9.0 if best_s > 0 else 0.0)
-        results[qid] = (sc, best_n, best_s, margin)
-        # Token tasarrufu: yalnızca gerçekten belirsiz olanlar modele gider
-        multi = bool(MULTI_MODULE.search(qrows[qid]["exam_name"] or ""))
-        cov = ci.coverage(texts[qid], max(sc))
-        if multi and cov < 0.1 and not DBM.broken(texts[qid]):
-            outside_idf.add(qid)                      # dönem sonu sınavında notla neredeyse hiç örtüşmüyor: başka modül
-        elif best_s <= 0 or margin < 1.25 or DBM.broken(texts[qid]) or cov < 0.2 or (multi and (margin < 1.6 or cov < 0.3)):
-            ambiguous.append(qid)
-        if (i + 1) % 25 == 0 or i + 1 == len(qs):
-            emit(type="index", stage="Sorular notlarla eşleniyor", done=i + 1, total=len(qs))
-
     if not qs:
-        emit(type="indexed", questions=0, ambiguous=0, by_model=0, lessons={})
+        build_groups(con, donem, modul)
+        emit(type="indexed", questions=0, ambiguous=0, by_model=0, outside=0, lessons={})
         emit(type="done")
         return
-    by_model: dict[str, str] = {}
-    pt = (req.get("participants") or [None])[0]
-    if ambiguous and pt and req.get("use_model", True):
-        lessons = [(r["note_id"], r["lesson"]) for r in DBM.rows(con, "SELECT DISTINCT note_id, lesson FROM chunks WHERE donem=? AND modul=?", (donem, modul))]
-        # Aynı soru (toplu dosyalar, işaretli kopyalar) modele bir kez gider; daha önce sınıflanmışsa yeniden sorulmaz
-        prev = {r["text_hash"]: (r["note_id"] or "") for r in DBM.rows(con, """SELECT q.text_hash, m.note_id FROM mappings m JOIN questions q ON q.id = m.qid
-                 WHERE q.donem=? AND q.modul=? AND m.method IN ('model', 'disi')""", (donem, modul))}
-        rep_of: dict[str, str] = {}
-        ask = []
-        for q in ambiguous:
-            h = qrows[q]["text_hash"]
-            if h in prev:
-                by_model[q] = prev[h]
-            elif h in rep_of:
-                continue
-            else:
-                rep_of[h] = q
-                ask.append((q, texts[q]))
-        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=0, total=len(ask))
-        got = classify_with_model(pt, lessons, ask) if ask else {}
-        for q in ambiguous:
-            r = rep_of.get(qrows[q]["text_hash"])
-            if r in got:
-                by_model[q] = got[r]
+    qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name, text_hash FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)}
 
+    # 1) Modelsiz karar: modül (dönem sonu sınavlarında) + modül içindeki en iyi ders ve paragraf
+    decided: dict[str, dict] = {}
+    ask: list[tuple[str, str, list[str]]] = []
+    ask_opts: dict[str, list[tuple[str, int | None]]] = {}   # qid → [(note_id, chunk_idx)] aday sırasıyla
+    ask_margin: dict[str, tuple[float, bool]] = {}   # (fark oranı, dönem sonu mu): en belirsizler önce
+    for i, qid in enumerate(qs):
+        text = qrows[qid]["text"]
+        multi = bool(MULTI_MODULE.search(qrows[qid]["exam_name"] or ""))
+        qw = ix.query_weights(text, IX_PARAMS["opt_w"])
+        ranked = ix.rank_notes(ix.chunk_scores(qw), IX_PARAMS["second_w"], qw, IX_PARAMS["title_w"], IX_PARAMS["nb_w"])
+        mod_best: dict[int, tuple[float, str, int]] = {}
+        for s_, nid, ci_ in ranked:
+            mod_best.setdefault(ix.note_mod[nid], (s_, nid, ci_))
+        inmod = [x for x in ranked if ix.note_mod[x[1]] == modul]
+        if not ranked:
+            decided[qid] = {"method": "disi" if multi else "yok"}
+            continue
+        pm = max(mod_best, key=lambda m: mod_best[m][0])
+        ms = sorted((v[0] for v in mod_best.values()), reverse=True)
+        mod_margin = ms[0] / ms[1] if len(ms) > 1 and ms[1] > 0 else 9.0
+        if modul in mod_best and pm != modul and mod_best[modul][0] >= IX_PARAMS["own_bias"] * mod_best[pm][0]:
+            pm = modul
+        broken = DBM.broken(text)
+        lmargin = inmod[0][0] / inmod[1][0] if len(inmod) > 1 and inmod[1][0] > 0 else 9.0
+        if multi and (mod_margin < MOD_MARGIN_ASK or broken):
+            # Aday: en iyi 4 not (farklı modüllerden olabilir)
+            cands = ranked[:4]
+        elif multi and pm != modul:
+            s_, nid, ci_ = mod_best[pm]
+            decided[qid] = {"method": "disi", "lesson": f"D{donem} M{pm} · {lesson_of[nid]}", "score": s_, "margin": mod_margin}
+            continue
+        elif inmod and (lmargin < LESSON_MARGIN_ASK or broken):
+            cands = inmod[:3]
+        elif inmod:
+            s_, nid, ci_ = inmod[0]
+            decided[qid] = {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": s_, "margin": lmargin}
+            continue
+        else:
+            decided[qid] = {"method": "yok"}
+            continue
+        ask_opts[qid] = [(nid, ci_) for _, nid, ci_ in cands]
+        ask.append((qid, text, [f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}" for _, nid, _ in cands]))
+        ask_margin[qid] = (mod_margin if multi else lmargin, multi)
+        # model yoksa ilk aday geçerli
+        s_, nid, ci_ = cands[0]
+        decided[qid] = ({"method": "disi", "lesson": f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}", "score": s_, "margin": mod_margin}
+                        if ix.note_mod[nid] != modul else
+                        {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": s_, "margin": lmargin})
+        if (i + 1) % 50 == 0 or i + 1 == len(qs):
+            emit(type="index", stage="Sorular notlarla eşleniyor", done=i + 1, total=len(qs))
+
+    # 2) Yalnızca belirsizler modele (aday listesiyle, kısa); aynı soru bir kez
+    pt = (req.get("participants") or [None])[0]
+    by_model = 0
+    if ask and pt and req.get("use_model", True):
+        rep_of: dict[str, str] = {}
+        uniq = []
+        used = {True: 0, False: 0}
+        for it in sorted(ask, key=lambda it: ask_margin[it[0]][0]):
+            kind = ask_margin[it[0]][1]
+            if qrows[it[0]]["text_hash"] not in rep_of:
+                if used[kind] >= (MOD_ASK_MAX if kind else LESSON_ASK_MAX):
+                    continue
+                used[kind] += 1
+            h = qrows[it[0]]["text_hash"]
+            if h not in rep_of:
+                rep_of[h] = it[0]
+                uniq.append(it)
+        emit(type="index", stage="Belirsiz sorular modele soruluyor", done=0, total=len(uniq))
+        picks = pick_with_model(pt, uniq)
+        for qid in ask_opts:
+            j = picks.get(rep_of.get(qrows[qid]["text_hash"], ""))
+            if j is None:
+                continue
+            by_model += 1
+            if j < 0:
+                multi = bool(MULTI_MODULE.search(qrows[qid]["exam_name"] or ""))
+                if multi:
+                    decided[qid] = {"method": "disi", "lesson": None, "score": 0.0, "margin": 0.0}
+                continue   # modüle özgü sınavda "hiçbiri" → modelsiz karar kalır
+            nid, ci_ = ask_opts[qid][j]
+            if ix.note_mod[nid] != modul:
+                decided[qid] = {"method": "disi", "lesson": f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}", "score": 0.0, "margin": 0.0}
+            else:
+                decided[qid] = {"method": "model", "note_id": nid, "chunk": ix.rows[ci_], "score": 0.0, "margin": 0.0}
+
+    # 3) Yaz
     lessons_count: dict[str, int] = {}
     outside = 0
-    for qid, (sc, best_n, best_s, margin) in results.items():
-        note = "" if qid in outside_idf else by_model.get(qid, best_n)
-        if note == "" and not MULTI_MODULE.search(qrows[qid]["exam_name"] or ""):
-            note = best_n
-        if note == "":
-            outside += 1
-            con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,NULL,NULL,?,?,'disi',?)",
-                        (qid, best_s, margin, now))
+    for qid, d in decided.items():
+        if d["method"] in ("disi", "yok"):
+            outside += d["method"] == "disi"
+            con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,?,NULL,?,?,?,?)",
+                        (qid, d.get("lesson"), d.get("score", 0.0), d.get("margin", 0.0), d["method"], now))
             continue
-        ch = ci.best_chunk(sc, note)
-        if not ch:
-            continue
+        ch = d["chunk"]
         con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (qid, note, ch["idx"], ch["lesson"], ch["teacher"], best_s, margin, "model" if qid in by_model else "idf", now))
+                    (qid, d["note_id"], ch["idx"], ch["lesson"], ch["teacher"], d["score"], d["margin"], d["method"], now))
         lessons_count[ch["lesson"]] = lessons_count.get(ch["lesson"], 0) + 1
+    con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (f"index_v6_{donem}_{modul}", str(now)))
     con.commit()
-    emit(type="indexed", questions=len(qs), ambiguous=len(ambiguous), by_model=len(by_model), outside=outside, lessons=lessons_count)
+    build_groups(con, donem, modul)
+    emit(type="indexed", questions=len(qs), ambiguous=len(ask), by_model=by_model, outside=outside, lessons=lessons_count)
+    emit(type="done")
+
+
+def split_stem(text: str) -> tuple[str, str]:
+    parts = re.split(r"\n\s*(?=[A-Ea-e]\s*[\)\.\-]\s)", text, maxsplit=1)
+    return parts[0], (parts[1] if len(parts) > 1 else "")
+
+
+def build_groups(con, donem: int, modul: int, same_t: float = 0.6, sim_t: float = 0.2) -> dict:
+    """Yıllar arası tekrar eden (ayni) ve benzer (benzer) soruları gruplar; model kullanmaz.
+    ayni: kök+şık kelimeleri çok örtüşüyor (şıklar karışık da olsa). benzer: kök kelimeleri örtüşüyor ve aynı ders."""
+    rows = DBM.rows(con, """SELECT q.id, q.text, q.text_hash, m.note_id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
+                           WHERE q.donem=? AND q.modul=?""", (donem, modul))
+    full, stem = [], []
+    for r in rows:
+        st, opts = split_stem(r["text"])
+        stem.append(set(toks(st)))
+        full.append(set(toks(st)) | set(toks(opts)))
+    df: dict[str, int] = {}
+    for ts in full:
+        for w in ts:
+            df[w] = df.get(w, 0) + 1
+    import math
+    n = max(1, len(rows))
+    idf = {w: math.log(n / c) for w, c in df.items()}
+
+    def wj(a, b):   # idf ağırlıklı Jaccard
+        inter = sum(idf[w] for w in a & b)
+        uni = sum(idf[w] for w in a | b)
+        return inter / uni if uni else 0.0
+
+    parent = list(range(len(rows)))
+    sparent = list(range(len(rows)))
+
+    def find(p, i):
+        while p[i] != i:
+            p[i] = p[p[i]]
+            i = p[i]
+        return i
+    # Aday çiftler: ortak nadir kelime içerenler (hepsini karşılaştırmamak için)
+    post: dict[str, list[int]] = {}
+    for i, ts in enumerate(full):
+        for w in ts:
+            if df[w] <= 12:
+                post.setdefault(w, []).append(i)
+    seen = set()
+    for lst in post.values():
+        for a in range(len(lst)):
+            for b in range(a + 1, len(lst)):
+                i, j = lst[a], lst[b]
+                if (i, j) in seen:
+                    continue
+                seen.add((i, j))
+                if rows[i]["text_hash"] == rows[j]["text_hash"] or wj(full[i], full[j]) >= same_t:
+                    parent[find(parent, i)] = find(parent, j)
+                elif wj(stem[i], stem[j]) >= sim_t and rows[i]["note_id"] and rows[i]["note_id"] == rows[j]["note_id"]:
+                    sparent[find(sparent, i)] = find(sparent, j)
+    groups: dict[tuple, list[int]] = {}
+    for i in range(len(rows)):
+        groups.setdefault(("ayni", find(parent, i)), []).append(i)
+    # benzer: aynı soru grupları da benzerdir (tekrar edenler + aynı kavram)
+    for i in range(len(rows)):
+        sparent[find(sparent, i)] = find(sparent, find(parent, i))
+    for i in range(len(rows)):
+        groups.setdefault(("benzer", find(sparent, i)), []).append(i)
+    con.execute(f"DELETE FROM qgroups WHERE qid IN (SELECT id FROM questions WHERE donem=? AND modul=?)", (donem, modul))
+    out = {"ayni": 0, "benzer": 0}
+    for (kind, root), members in groups.items():
+        if len(members) < 2:
+            continue
+        gid = f"{kind}:{rows[root]['id']}"
+        out[kind] += 1
+        con.executemany("INSERT OR REPLACE INTO qgroups (qid, gid, kind) VALUES (?,?,?)", [(rows[i]["id"], gid, kind) for i in members])
+    con.commit()
+    return out
+
+
+def cmd_groups(donem: int, modul: int):
+    con = DBM.connect(CACHE)
+    emit(type="groups", **build_groups(con, donem, modul))
     emit(type="done")
 
 
@@ -1236,6 +1407,8 @@ def main():
             cmd_prepare(int(args[0]), int(args[1]))
         elif cmd == "create":
             cmd_create(int(args[0]), int(args[1]))
+        elif cmd == "groups":
+            cmd_groups(int(args[0]), int(args[1]))
         elif cmd == "download":
             cmd_download(args[0], args[1])
         elif cmd in ("solve", "summary", "notefile", "chat", "index"):
