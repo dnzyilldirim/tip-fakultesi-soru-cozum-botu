@@ -38,6 +38,26 @@ struct ContentView: View {
     @State private var started = false
 
     var body: some View {
+        VStack(spacing: 0) {
+            SectionBar()
+            Divider()
+            switch state.section {
+            case .cozum: solveUI
+            case .harita: HeatmapView()
+            case .plan: SectionPlaceholder(section: .plan, items: ["Ağırlık tablosu · günlük plan · Bugün ekranı"])
+            case .ders: SectionPlaceholder(section: .ders, items: ["Ders kartı · bilgi kartları · Beni sına · okurken sor"])
+            }
+        }
+        .onAppear {
+            guard !started else { return }
+            started = true
+            state.checkConnections()
+            state.loadExams()
+        }
+    }
+
+    /// Çözüm arayüzü (değişmeden)
+    var solveUI: some View {
         SplitView(vertical: true, autosave: "MainSplit", panes: [
             .init(view: AnyView(Sidebar().environmentObject(state)),
                   min: 200, initial: 236, holding: 260),
@@ -47,17 +67,35 @@ struct ContentView: View {
                                           onSelectQuestion: selectQuestion).environmentObject(state)),
                   min: 340, initial: 600, holding: 240),
         ])
-        .onAppear {
-            guard !started else { return }
-            started = true
-            state.checkConnections()
-            state.loadExams()
-        }
     }
 
     func selectQuestion(_ q: Question) {
         guard let t = state.activeTab, case .exam(let f) = t.kind else { return }
         state.select(q, in: f)
+    }
+}
+
+/// Üst sekme çubuğu: Çözüm · Isı haritası · Çalışma planı · Ders öğrenme (+ modül bilgisi)
+struct SectionBar: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(AppSection.allCases) { s in
+                Button { state.section = s } label: {
+                    Label(s.title, systemImage: s.icon).font(.callout.weight(state.section == s ? .semibold : .regular))
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(state.section == s ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+            if state.section != .cozum {
+                Text("Dönem \(state.donem) · Modül \(state.modul)").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(.bar)
     }
 }
 
@@ -83,6 +121,7 @@ struct SolutionPane: View {
             Divider()
             if !state.missingLogins.isEmpty { LoginBanner() }
             if let t = state.trust() { TrustBar(t: t) }
+            RelatedStrip()
             // Üst: çözüm · Alt: sohbet (aradaki çizgi sürüklenerek yükseklik ayarlanır)
             SplitView(vertical: false, autosave: "SolutionSplit", panes: [
                 .init(view: AnyView(SolutionBody().environmentObject(state)), min: 160, initial: nil, holding: 200),
@@ -176,6 +215,46 @@ struct TrustBar: View {
         case .notInNote: Label("Notta yok", systemImage: "questionmark.folder").foregroundStyle(.secondary)
         case .conflict: Label("Anahtarla çelişiyor", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         case .unknown: Label("İndekslenmemiş", systemImage: "circle.dashed").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Seçili sorunun diğer yıllardaki tekrarları ve benzerleri (madde 15–16)
+struct RelatedStrip: View {
+    @EnvironmentObject var state: AppState
+    var body: some View {
+        let _ = state.indexVersion
+        let rel = state.related()
+        let fq = state.frequency()
+        if !rel.isEmpty || fq != nil {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if let f = fq {
+                        let share = f.moduleCount > 0 ? Int((Double(f.lessonCount) / Double(f.moduleCount) * 100).rounded()) : 0
+                        Label("Bu dersten \(f.lessonCount) soru (modülün %\(share)'i)\(f.years.isEmpty ? "" : " · \(f.years)") · bu paragraftan \(f.paraCount)\(f.repeats > 0 ? " · bu soru \(f.repeats) sınavda daha çıktı" : "")",
+                              systemImage: "chart.bar.fill")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .help("Modülün 2018 sonrası çıkmışları ders notlarına otomatik eşlendi (kelime benzerliği). Aynı soru farklı yıllarda bir kez sayılır.")
+                        if !rel.isEmpty { Divider().frame(height: 14) }
+                    }
+                    let same = rel.filter { $0.kind == "ayni" }.count
+                    if !rel.isEmpty {
+                        Label(same > 0 ? "Aynısı" : "Benzerleri", systemImage: same > 0 ? "repeat" : "square.on.square")
+                            .font(.caption.weight(.semibold)).foregroundStyle(same > 0 ? .orange : .secondary)
+                    }
+                    ForEach(rel.prefix(12)) { r in
+                        Button { state.openRelated(r) } label: {
+                            Text("\(r.examYear) · \(r.label)").font(.caption).lineLimit(1)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background((r.kind == "ayni" ? Color.orange : Color.gray).opacity(0.15), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(r.kind == "ayni" ? "Aynı soru" : "Benzer soru") · \(r.examName)")
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 5)
+            }
+            .overlay(alignment: .bottom) { Divider() }
         }
     }
 }

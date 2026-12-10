@@ -18,9 +18,9 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 - [x] 10 "Bu çözüm yanlış" düğmesi — geri bildirim kaydı + yeniden çözüm. (Veritabanına.)
 
 ## Öncelikli (kullanıcı isteği) — 1'e bağlı
-- [ ] 18 Not ısı haritası — soru çıkmış paragraflar renkli, soru sayısıyla.
-- [~] 15 Tekrar eden sorular — yıllar arası benzer soruları grupla.
-- [ ] 16 Benzer sorular — çözülen sorunun konusunun diğer yıllardaki soruları.
+- [x] 18 Not ısı haritası — soru çıkmış paragraflar renkli, soru sayısıyla.
+- [x] 15 Tekrar eden sorular — yıllar arası benzer soruları grupla.
+- [x] 16 Benzer sorular — çözülen sorunun konusunun diğer yıllardaki soruları.
 
 ## Planlama (öncelikli)
 - [ ] 17 Ağırlık tablosu (planlamanın girdisi olduğu için öne alındı) — ders/hoca başına yıllık ortalama soru sayısı, süren/biten konular.

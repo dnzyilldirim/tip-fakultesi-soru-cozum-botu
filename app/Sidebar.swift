@@ -101,6 +101,10 @@ struct IndexRow: View {
                  : "İndeks: \(st.mapped - st.outside) soru notla eşli" + (st.outside > 0 ? " · \(st.outside) başka modülün" : "") + (st.mapped < st.questions ? " · \(st.questions - st.mapped) bekliyor" : ""))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 0)
+            if !state.indexing && st.mapped > 0 {
+                Button { state.openHeatmap() } label: { Image(systemName: "flame") }
+                    .buttonStyle(.plain).foregroundStyle(.orange).help("Isı haritası: hangi derslerden, notun hangi paragraflarından soru çıkmış")
+            }
             if !state.indexing {
                 Button(st.questions == 0 ? "İndeksle" : "Yenile") { state.indexModule(force: st.questions > 0) }
                     .controlSize(.mini).disabled(state.exams.isEmpty || state.connections[.drive] != .ok)
@@ -292,6 +296,8 @@ struct LessonSection: View {
                     HStack(spacing: 4) { if state.noteLoading { ProgressView().controlSize(.mini) }; Text("Notu aç") }
                 }
                 Button { state.summarize() } label: { Text("Özet çıkar") }
+                Button { state.openHeatmap(noteID: state.lessonNoteID) } label: { Image(systemName: "flame") }
+                    .help("Bu dersin ısı haritası")
             }
             .controlSize(.small)
             .disabled(state.lesson == nil)

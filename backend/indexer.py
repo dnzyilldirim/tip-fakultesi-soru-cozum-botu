@@ -61,6 +61,46 @@ def branch_of(lesson: str) -> str | None:
     return None
 
 
+def _line_key(line: str) -> str:
+    return re.sub(r"[^a-z]+", "", norm(line))[:60]
+
+
+def boilerplate(rows: list[dict], min_share: float = 0.3) -> dict[str, set[str]]:
+    """Not başına, paragrafların ≥%30'unda (en az 3) geçen satırlar ve satır başları (ilk 4 kelime)."""
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        by.setdefault(r["note_id"], []).append(r)
+    out: dict[str, set[str]] = {}
+    for nid, lst in by.items():
+        cnt: Counter = Counter()
+        for r in lst:
+            keys = set()
+            for line in r["text"].split("\n"):
+                k = _line_key(line)
+                if len(k) >= 6:
+                    keys.add(k)
+                    keys.add("^" + _line_key(" ".join(line.split()[:4])))
+            cnt.update(keys)
+        need = max(3, int(min_share * len(lst)))
+        out[nid] = {k for k, c in cnt.items() if c >= need}
+    return out
+
+
+def strip_boiler(text: str, keys: set[str]) -> str:
+    if not keys:
+        return text
+    kept = []
+    for line in text.split("\n"):
+        k = _line_key(line)
+        if k in keys:
+            continue
+        head = "^" + _line_key(" ".join(line.split()[:4]))
+        if head in keys and len(line.split()) > 4:
+            line = " ".join(line.split()[4:])   # satır başındaki tekrar eden başlığı at, gerisini tut
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def split_stem(text: str) -> tuple[str, str]:
     parts = re.split(r"\n\s*(?=[A-Ea-e]\s*[\)\.\-]\s)", text, maxsplit=1)
     return parts[0], (parts[1] if len(parts) > 1 else "")
@@ -74,8 +114,11 @@ class DonemIndex:
         self.k1, self.b = k1, b
         self.post: dict[str, list[tuple[int, int]]] = {}
         self.lens = []
+        # Slayt başlığı/altbilgisi gibi notun paragraflarının çoğunda tekrar eden satırlar ("Antifungal İlaçlar Prof. Dr. …")
+        # puanlamadan çıkarılır: aksi halde "ilaç" geçen her soru o notun tüm paragraflarına çekilir.
+        self.boiler = boilerplate(rows)
         for i, r in enumerate(rows):
-            tf = Counter(toks(r["text"]))
+            tf = Counter(toks(strip_boiler(r["text"], self.boiler.get(r["note_id"], set()))))
             self.lens.append(sum(tf.values()))
             for w, c in tf.items():
                 self.post.setdefault(w, []).append((i, c))

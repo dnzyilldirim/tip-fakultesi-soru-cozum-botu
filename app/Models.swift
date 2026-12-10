@@ -89,6 +89,28 @@ struct Question: Identifiable, Hashable {
     var label: String { section.map { "\($0) · Soru \(number)" } ?? "Soru \(number)" }
 }
 
+/// Pencerenin üstündeki ana sekmeler: Çözüm arayüzü değişmeden kalır, diğerleri kendi ekranını açar
+enum AppSection: String, CaseIterable, Identifiable {
+    case cozum, harita, plan, ders
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .cozum: return "Çözüm"
+        case .harita: return "Isı haritası"
+        case .plan: return "Çalışma planı"
+        case .ders: return "Ders öğrenme"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .cozum: return "text.book.closed"
+        case .harita: return "flame"
+        case .plan: return "calendar"
+        case .ders: return "rectangle.stack"
+        }
+    }
+}
+
 enum TabKind: Hashable {
     case exam(ExamFile)
     case note(title: String, path: String)

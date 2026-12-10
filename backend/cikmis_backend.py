@@ -738,7 +738,18 @@ def cmd_prepare(donem: int, modul: int):
 TEACHER_PAT = re.compile(r"((?:Prof\.?\s*Dr\.?|Doç\.?\s*Dr\.?|Dr\.?\s*Öğr\.?\s*Üyesi|Uzm\.?\s*Dr\.?)\s+[A-ZÇĞİÖŞÜ][^\n,;|]{2,40})")
 
 
+def fix_mojibake(t: str) -> str:
+    """Yanlış kodlanmış Drive adları: 'yÃ¶ntemler' → 'yöntemler'."""
+    if "Ã" in t or "Ä" in t or "Å" in t:
+        try:
+            return t.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return t
+    return t
+
+
 def lesson_name(note_name: str) -> str:
+    note_name = fix_mojibake(note_name)
     import unicodedata
     n = unicodedata.normalize("NFC", re.sub(r"\.(pdf|pptx?|docx?)$", "", strip_copy(note_name), flags=re.I))
     return re.sub(r"\s+", " ", n).strip(" -_")
@@ -925,6 +936,7 @@ def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]]) -> dict[s
 
 # Eşleme eşikleri (tests/eval_index.py ile altın veride ayarlandı)
 IX_PARAMS = dict(k1=1.6, b=0.6, opt_w=1.0, second_w=0.35, own_bias=0.85, title_w=1.0, nb_w=0.3)
+NOTE_MISSING = 0.7        # modül sınavında: modülün en iyi notu, dönemdeki en iyi notun bu oranından düşükse "notta yok"
 MOD_MARGIN_ASK = 1.4      # dönem sonu sorusunda iki modülün puanı bu orandan yakınsa modele sor
 LESSON_MARGIN_ASK = 1.15  # modül içinde iki dersin puanı bu orandan yakınsa aday olur…
 LESSON_ASK_MAX = 250      # …ama token için yalnızca en belirsiz 250 benzersiz soru modele gider (~5 kısa çağrı)
@@ -942,6 +954,9 @@ def cmd_index(req: dict):
             build_chunks(con, donem, m)
         except Exception as e:  # noqa: BLE001
             log(f"M{m} notları hazırlanamadı: {e}")
+    for r in DBM.rows(con, "SELECT DISTINCT lesson FROM chunks WHERE lesson LIKE '%Ã%' OR lesson LIKE '%Ä%' OR lesson LIKE '%Å%'"):
+        con.execute("UPDATE chunks SET lesson=? WHERE lesson=?", (fix_mojibake(r["lesson"]), r["lesson"]))
+    con.commit()
     rows = [r for r in DBM.rows(con, "SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=?", (donem,))
             if not DBM.broken(r["text"])]
     if not any(r["modul"] == modul for r in rows):
@@ -1006,6 +1021,11 @@ def cmd_index(req: dict):
         elif multi and pm != modul:
             s_, nid, ci_ = mod_best[pm]
             decided[qid] = {"method": "disi", "lesson": f"D{donem} M{pm} · {lesson_of[nid]}", "score": s_, "margin": mod_margin}
+            continue
+        elif not multi and inmod and inmod[0][0] < NOTE_MISSING * ranked[0][0] and not broken:
+            # Konu bu modülün notlarında yok (başka modülün notu çok daha iyi uyuyor): zorla en yakın nota bağlama
+            s_, nid, ci_ = ranked[0]
+            decided[qid] = {"method": "yok", "lesson": f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}", "score": inmod[0][0], "margin": lmargin}
             continue
         elif inmod and (lmargin < LESSON_MARGIN_ASK or broken):
             cands = inmod[:3]
@@ -1075,7 +1095,7 @@ def cmd_index(req: dict):
         con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,?,?,?)",
                     (qid, d["note_id"], ch["idx"], ch["lesson"], ch["teacher"], d["score"], d["margin"], d["method"], now))
         lessons_count[ch["lesson"]] = lessons_count.get(ch["lesson"], 0) + 1
-    con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (f"index_v6_{donem}_{modul}", str(now)))
+    con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (f"index_v7_{donem}_{modul}", str(now)))
     con.commit()
     build_groups(con, donem, modul)
     emit(type="indexed", questions=len(qs), ambiguous=len(ask), by_model=by_model, outside=outside, lessons=lessons_count)

@@ -15,7 +15,14 @@
 - Soru ile ders notu farklı yıllara aitse uyarı.
 - "Bu çözüm yanlış" düğmesi: gerekçe kaydedilir, soru yeniden çözülür.
 
+### Isı haritası ve tekrar eden sorular
+- Üstte ana sekmeler: Çözüm (değişmedi) · Isı haritası · Çalışma planı · Ders öğrenme.
+- Isı haritası: derslere ve not paragraflarına göre kaç farklı soru çıktığı; paragrafa tıklayınca o sorular listelenir, not o sayfada işaretli açılır.
+- Çözüm ekranında kısa sıklık bilgisi (bu dersten kaç soru, modülün yüzde kaçı, bu soru başka sınavlarda çıktı mı) ve tekrar eden/benzer sorular.
+- Soru şeridinde başka yıllarda da çıkmış sorular turuncu noktayla işaretlenir.
+
 ### Düzeltilenler
+- Eşleme: dönemdeki tüm modüllerin notlarıyla karşılaştırma (final/büt'te başka modül soruları ayrılır), konusu notlarda olmayan sorular zorla eşlenmez, Türkçe büyük harf/NFD dosya adları, bozuk kodlanmış ders adları.
 - İndeksleme: final/bütünlemedeki başka modül soruları ayrılır; eşleme–not bağlantısı kalıcı; bozuk metinli sayfalar OCR ile okunur.
 - Ayrıştırıcı: noktalamasız cevap anahtarı tabloları, "Soru 12:" biçimli çözümler, tek hücreye düşen tablo satırları, tekrar basılmış soru numaraları ve karma (kısmen taranmış) sayfalar.
 

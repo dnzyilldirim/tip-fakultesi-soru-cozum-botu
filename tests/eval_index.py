@@ -61,6 +61,13 @@ if lab.exists():
         if t and g.get("emin", True):
             gold.append((t, 3, int(g["modul"]), g.get("ders") if int(g["modul"]) <= 5 else None, "etiket"))
 
+lab6 = ROOT / "handoff/etiket-sonuc.json"
+if lab6.exists():
+    mod_of = {q["qid"]: q["modul"] for q in json.loads((ROOT / "handoff/etiket-ornek.json").read_text())["sorular"]}
+    for g in json.loads(lab6.read_text()):
+        t = qtext(g["qid"])
+        if t and g.get("ders") and g.get("emin", True) and g["qid"] in mod_of:
+            gold.append((t, mod_of[g["qid"]], mod_of[g["qid"]], g["ders"], "etiket6"))
 rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=3")]
 lesson_of = {r["note_id"]: r["lesson"] for r in rows}
 
@@ -101,7 +108,7 @@ if __name__ == "__main__":
                     print(f"title_w={tw} nb_w={nb} cue_w={cw}: modül {d[0]}/{len(gold)} · ders {d[1]}/{d[2]}")
         sys.exit()
     if "--modul" in sys.argv:
-        gold[:] = [g for g in gold if g[4] == "fixture"]
+        gold[:] = [g for g in gold if g[4] in ("fixture", "etiket6")]
         print("yalnızca modül sınavları:", len(gold))
         for tw in (0.0, 1.0, 2.0, 3.0):
             for sw in (0.0, 0.35, 0.7):

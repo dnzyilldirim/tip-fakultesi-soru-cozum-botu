@@ -619,7 +619,7 @@ final class AppState: ObservableObject {
         let live = { self.donem == d && self.modul == m }
         let st = indexStats()
         // İndeksleyici sürümü değiştiyse (ör. v2: eşleme şeması/modül dışı) eşlemeler baştan kurulur
-        let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["index_v6_\(d)_\(m)"]).isEmpty
+        let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["index_v7_\(d)_\(m)"]).isEmpty
         let force = force || stale
         if list.isEmpty && st.mapped >= st.questions && !force { indexing = false; return }
         Task { @MainActor in
@@ -943,6 +943,160 @@ final class AppState: ObservableObject {
         solving = true
         chat = []
         startSolve(q, in: ex, key: key, partsOverride: taskPayload(.conflict), extra: extra)
+    }
+
+    // MARK: - Isı haritası (madde 18) ve tekrar eden / benzer sorular (15–16)
+
+    struct HeatMark: Hashable { let page: Int; let firstLine: String; let count: Int; let level: Double }
+    /// Not PDF'i yolu → işaretler (not sekmesi açılırken doldurulur)
+    @Published var noteHeat: [String: [HeatMark]] = [:]
+
+    struct LessonHeat: Identifiable { let id: String; let lesson: String; let count: Int; let years: String }
+    struct ParaHeat: Identifiable { let id: Int; let page: Int; let text: String; let count: Int; let years: String; let qids: [String] }
+
+    /// Modülün dersleri, benzersiz soru sayısına göre (aynı soru farklı yıllarda bir kez sayılır)
+    func lessonHeat() -> [LessonHeat] {
+        DB.shared.query("""
+            SELECT m.note_id AS id, MAX(m.lesson) AS lesson, COUNT(DISTINCT q.text_hash) AS n,
+                   GROUP_CONCAT(DISTINCT q.exam_year) AS yrs
+            FROM mappings m JOIN questions q ON q.id = m.qid
+            WHERE q.donem = ? AND q.modul = ? AND m.note_id IS NOT NULL GROUP BY m.note_id ORDER BY n DESC
+            """, [donem, modul]).map {
+            LessonHeat(id: $0["id"] as? String ?? "", lesson: $0["lesson"] as? String ?? "", count: $0["n"] as? Int ?? 0,
+                       years: ($0["yrs"] as? String ?? "").split(separator: ",").sorted().joined(separator: ", "))
+        }
+    }
+
+    /// Notun paragrafları ve her birine eşlenen benzersiz soru sayısı
+    func paraHeat(_ noteID: String) -> [ParaHeat] {
+        let counts = DB.shared.query("""
+            SELECT m.chunk_idx AS idx, COUNT(DISTINCT q.text_hash) AS n, GROUP_CONCAT(DISTINCT q.exam_year) AS yrs,
+                   GROUP_CONCAT(q.id) AS qids
+            FROM mappings m JOIN questions q ON q.id = m.qid WHERE m.note_id = ? GROUP BY m.chunk_idx
+            """, [noteID])
+        var by: [Int: [String: Any]] = [:]
+        for c in counts { if let i = c["idx"] as? Int { by[i] = c } }
+        return DB.shared.query("SELECT idx, page, text FROM chunks WHERE note_id = ? AND donem = ? ORDER BY idx", [noteID, donem]).map { r in
+            let i = r["idx"] as? Int ?? 0, c = by[i]
+            return ParaHeat(id: i, page: r["page"] as? Int ?? 0, text: r["text"] as? String ?? "", count: c?["n"] as? Int ?? 0,
+                            years: (c?["yrs"] as? String ?? "").split(separator: ",").sorted().joined(separator: ", "),
+                            qids: (c?["qids"] as? String ?? "").split(separator: ",").map(String.init))
+        }
+    }
+
+    @Published var section: AppSection = .cozum
+    /// Isı haritası sekmesinde seçili ders notu
+    @Published var heatNote: String?
+    /// Isı haritası sekmesinin sağındaki not PDF'i (yol) ve gidilecek sayfa
+    @Published var heatPDF: String?
+
+    func openHeatmap(noteID: String? = nil) {
+        if let n = noteID { heatNote = n }
+        section = .harita
+    }
+
+    /// Notu ısı haritası işaretleriyle açar (isteğe bağlı sayfaya gider)
+    func openNoteWithHeat(_ noteID: String, lesson: String, page: Int?) {
+        let paras = paraHeat(noteID)
+        let maxN = Double(paras.map(\.count).max() ?? 1)
+        let marks = paras.filter { $0.count > 0 && $0.page > 0 }.map { p in
+            HeatMark(page: p.page - 1, firstLine: String(p.text.split(separator: "\n").first?.prefix(60) ?? ""),
+                     count: p.count, level: Double(p.count) / max(1, maxN))
+        }
+        let name = DB.shared.query("SELECT note_name FROM chunks WHERE note_id = ? LIMIT 1", [noteID]).first?["note_name"] as? String ?? "not.pdf"
+        let path = DB.root.appendingPathComponent("files/\(noteID).pdf").path
+        let show = { (p: String) in
+            self.noteHeat[p] = marks
+            if let pg = page { self.notePage[p] = max(0, pg - 1) }
+            self.heatPDF = p     // ısı haritası sekmesinin sağında açılır; çözüm ekranına dokunulmaz
+        }
+        if FileManager.default.fileExists(atPath: path) { show(path); return }
+        Backend.run(["download", noteID, name.lowercased().hasSuffix(".pdf") ? name : name + ".pdf"], onEvent: { e in
+            if e["type"] as? String == "file", let p = e["path"] as? String { show(p) }
+        })
+    }
+
+    /// Çözüm ekranındaki kısa sıklık bilgisi
+    struct Frequency { let lesson: String; let lessonCount: Int; let moduleCount: Int; let paraCount: Int; let years: String; let repeats: Int }
+
+    func frequency() -> Frequency? {
+        guard let q = currentQuestion, let ex = currentExam else { return nil }
+        let qid = "\(ex.id)_\(q.index)"
+        guard let m = DB.shared.query("SELECT note_id, chunk_idx, lesson FROM mappings WHERE qid = ? AND note_id IS NOT NULL", [qid]).first,
+              let nid = m["note_id"] as? String else { return nil }
+        let one = { (sql: String, args: [Any?]) -> [String: Any] in DB.shared.query(sql, args).first ?? [:] }
+        let les = one("""
+            SELECT COUNT(DISTINCT q.text_hash) AS n, GROUP_CONCAT(DISTINCT q.exam_year) AS yrs
+            FROM mappings m JOIN questions q ON q.id = m.qid WHERE m.note_id = ?
+            """, [nid])
+        let mod = one("""
+            SELECT COUNT(DISTINCT q.text_hash) AS n FROM mappings m JOIN questions q ON q.id = m.qid
+            WHERE q.donem = ? AND q.modul = ? AND m.note_id IS NOT NULL
+            """, [donem, modul])
+        let para = one("""
+            SELECT COUNT(DISTINCT q.text_hash) AS n FROM mappings m JOIN questions q ON q.id = m.qid
+            WHERE m.note_id = ? AND m.chunk_idx = ?
+            """, [nid, m["chunk_idx"]])
+        let rep = one("""
+            SELECT COUNT(DISTINCT o.exam_id) AS n FROM qgroups g JOIN qgroups g2 ON g2.gid = g.gid AND g2.qid != g.qid
+            JOIN questions o ON o.id = g2.qid WHERE g.qid = ? AND g.kind = 'ayni' AND o.exam_id != ?
+            """, [qid, ex.id])
+        return Frequency(lesson: m["lesson"] as? String ?? "", lessonCount: les["n"] as? Int ?? 0, moduleCount: mod["n"] as? Int ?? 0,
+                         paraCount: para["n"] as? Int ?? 0,
+                         years: (les["yrs"] as? String ?? "").split(separator: ",").sorted().joined(separator: ", "),
+                         repeats: rep["n"] as? Int ?? 0)
+    }
+
+    /// Paragrafa eşlenen sorular (ısı haritasında "neden bu sayı?")
+    func paraQuestions(_ qids: [String]) -> [Related] {
+        guard !qids.isEmpty else { return [] }
+        return DB.shared.query("SELECT id, exam_id, exam_name, exam_year, q_index, label FROM questions WHERE id IN (\(qids.map { _ in "?" }.joined(separator: ","))) ORDER BY exam_year, exam_name, q_index", qids).map {
+            Related(id: $0["id"] as? String ?? "", kind: "", examID: $0["exam_id"] as? String ?? "", examName: $0["exam_name"] as? String ?? "",
+                    examYear: $0["exam_year"] as? String ?? "", qIndex: $0["q_index"] as? Int ?? 0, label: $0["label"] as? String ?? "")
+        }
+    }
+
+    struct Related: Identifiable { let id: String; let kind: String; let examID: String; let examName: String; let examYear: String; let qIndex: Int; let label: String }
+
+    /// Seçili sorunun tekrarları (aynı soru) ve benzerleri (aynı kavram), diğer sınavlardan
+    func related() -> [Related] {
+        guard let q = currentQuestion, let ex = currentExam else { return [] }
+        let qid = "\(ex.id)_\(q.index)"
+        return DB.shared.query("""
+            SELECT q.id, g2.kind, q.exam_id, q.exam_name, q.exam_year, q.q_index, q.label
+            FROM qgroups g1 JOIN qgroups g2 ON g2.gid = g1.gid AND g2.qid != g1.qid JOIN questions q ON q.id = g2.qid
+            WHERE g1.qid = ? AND q.exam_id != ? ORDER BY g2.kind, q.exam_year
+            """, [qid, ex.id]).reduce(into: [Related]()) { acc, r in
+            let id = r["id"] as? String ?? ""
+            if acc.contains(where: { $0.id == id }) { return }   // aynı soru hem "ayni" hem "benzer" grubunda: bir kez
+            acc.append(Related(id: id, kind: r["kind"] as? String ?? "", examID: r["exam_id"] as? String ?? "",
+                               examName: r["exam_name"] as? String ?? "", examYear: r["exam_year"] as? String ?? "",
+                               qIndex: r["q_index"] as? Int ?? 0, label: r["label"] as? String ?? ""))
+        }
+    }
+
+    func openRelated(_ r: Related) {
+        section = .cozum
+        let f = exams.first { $0.id == r.examID } ?? ExamFile(id: r.examID, name: r.examName, year: r.examYear)
+        selectedYear = f.year
+        openExam(f)
+        guard let tab = activeTabID else { return }
+        selectWhenParsed(tab: tab) { $0.index == r.qIndex }
+    }
+
+    private var repeatCache: [String: Set<Int>] = [:]
+    private var repeatCacheVersion = -1
+    /// Sınavda başka yıllarda da çıkmış (aynı) soruların sıra numaraları: şeritte işaretlenir
+    func repeatedIndices(_ examID: String) -> Set<Int> {
+        if repeatCacheVersion != indexVersion { repeatCache = [:]; repeatCacheVersion = indexVersion }
+        if let c = repeatCache[examID] { return c }
+        let s = Set(DB.shared.query("""
+            SELECT DISTINCT q.q_index FROM questions q JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni'
+            JOIN qgroups g2 ON g2.gid = g.gid AND g2.qid != g.qid JOIN questions o ON o.id = g2.qid AND o.exam_id != q.exam_id
+            WHERE q.exam_id = ?
+            """, [examID]).compactMap { $0["q_index"] as? Int })
+        repeatCache[examID] = s
+        return s
     }
 
     // MARK: - Ders notu ve özet

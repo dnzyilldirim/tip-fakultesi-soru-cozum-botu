@@ -7,6 +7,8 @@ struct PDFKitView: NSViewRepresentable {
     let url: URL
     var goToPage: Int?
     var rect: CGRect?          // sorunun ilk satırı (sayfa koordinatı)
+    /// Isı haritası: (sayfa 0 tabanlı, paragrafın ilk satırı, yoğunluk 0–1) → soru çıkmış paragraflar renklenir
+    var heat: [AppState.HeatMark]?
 
     func makeNSView(context: Context) -> PDFView {
         let v = PDFView()
@@ -16,7 +18,23 @@ struct PDFKitView: NSViewRepresentable {
         v.backgroundColor = .windowBackgroundColor
         v.document = PDFDocument(url: url)
         context.coordinator.url = url
+        if let h = heat, let doc = v.document { Self.applyHeat(h, to: doc) }
         return v
+    }
+
+    /// Soru çıkmış paragrafların ilk satırlarını turuncu tonla işaretler (koyu = çok soru)
+    static func applyHeat(_ marks: [AppState.HeatMark], to doc: PDFDocument) {
+        for m in marks {
+            guard let page = doc.page(at: m.page), !m.firstLine.isEmpty else { continue }
+            let found = doc.findString(m.firstLine, withOptions: [.caseInsensitive]).filter { $0.pages.contains(page) }
+            guard let sel = found.first else { continue }
+            for line in sel.selectionsByLine() {
+                let a = PDFAnnotation(bounds: line.bounds(for: page).insetBy(dx: -2, dy: -1), forType: .highlight, withProperties: nil)
+                a.color = NSColor.systemOrange.withAlphaComponent(0.18 + 0.5 * m.level)
+                a.contents = "\(m.count) soru"
+                page.addAnnotation(a)
+            }
+        }
     }
 
     func updateNSView(_ v: PDFView, context: Context) {
@@ -24,6 +42,7 @@ struct PDFKitView: NSViewRepresentable {
             v.document = PDFDocument(url: url)
             context.coordinator.url = url
             context.coordinator.lastJump = ""
+            if let h = heat, let doc = v.document { Self.applyHeat(h, to: doc) }
         }
         guard let doc = v.document, let p = goToPage, let page = doc.page(at: p) else { return }
         let key = "\(p)|\(rect.map { "\($0)" } ?? "")"
@@ -174,6 +193,7 @@ struct QuestionStrip: View {
                 .help("Toplu çıkmışta yıl seç")
             }
             Divider()
+            let repeats = state.repeatedIndices(examID)
             ScrollView {
                 // Çift sütun: 1 2 / 3 4 …
                 LazyVGrid(columns: [GridItem(.fixed(34), spacing: 4), GridItem(.fixed(34), spacing: 4)], spacing: 4) {
@@ -181,6 +201,7 @@ struct QuestionStrip: View {
                         let selected = state.selectedQuestion == q.index
                         let solved = state.solvedNumbers[examID]?.contains(q.index) == true
                         let working = state.inflight["\(examID)_\(q.index)"] != nil
+                        let repeated = repeats.contains(q.index)
                         Button { onSelect(q) } label: {
                             Text("\(q.number)")
                                 .font(.system(size: 13, weight: selected ? .bold : .medium).monospacedDigit())
@@ -195,6 +216,9 @@ struct QuestionStrip: View {
                                     }
                                 }
                                 .foregroundStyle(selected ? .white : .primary)
+                                .overlay(alignment: .topLeading) {
+                                    if repeated { Circle().fill(Color.orange).frame(width: 5, height: 5).padding(3) }
+                                }
                         }
                         .buttonStyle(.plain)
                         .help(working && !selected ? "Arka planda çözülüyor…" : String(q.text.prefix(120)))
@@ -261,7 +285,7 @@ struct RightPane: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .note(_, let path):
-                PDFKitView(url: URL(fileURLWithPath: path), goToPage: state.notePage[path])
+                PDFKitView(url: URL(fileURLWithPath: path), goToPage: state.notePage[path], heat: state.noteHeat[path])
             case .summary(_, let md):
                 MarkdownView(markdown: md.isEmpty ? state.summaryMarkdown : md,
                              placeholder: state.summaryLoading ? "Özet hazırlanıyor…" : "Özet yok")
