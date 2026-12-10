@@ -288,7 +288,7 @@ final class AppState: ObservableObject {
         return u
     }()
 
-    init() { applyRoutingDefaults(); loadSolvedIndex(); startAutoCompile() }
+    init() { applyRoutingDefaults(); loadSolvedIndex(); startAutoCompile(); StudyClock.shared.start(self) }
 
     // MARK: - Sekmeler
 

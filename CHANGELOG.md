@@ -2,6 +2,7 @@
 
 ## Geliştirme (yerel)
 ### Düzeltilenler
+- Çalışma süresi sayacı: üst çubukta bugünkü süre ve hedef ilerlemesi; uygulama öndeyken sayar, 3 dk hareketsizlikte durur, hareketle sürer. İstatistik: günlük hedef, bu hafta hedefe ulaşılan gün, seri, son 14 gün (ders/soru/5'li çözüm dağılımı), derslere göre süre; ders ilerleme yüzdesi (not, ders kartı, bilgi kartları, sorular; ders başlığında da görünür); çıkmışlarda sınav başına incelenen, notuna bakılan, 5'li çözülen, kendin çözdüğün soru ve doğru oranı.
 - Liquid Glass arayüz: Çözüm/Çalışma ve ders sekmeleri kayan cam kapsül; Not ve görsel kart araçları yüzen cam çubukta; bilgi kartı ve soru düğmeleri cam; şıklarda dairesel rozet, üzerine gelince vurgu, yumuşak geçişler. Ders kartında "Sınav Mantığı" ve "Altın Kural" vurgu kartında, okuma kolonu 740 pt. Okuma yüzeyleri düz kalır; "Saydamlığı azalt" açıkken cam yerine düz yüzey.
 - Beni sına: "Eksik noktayı bilgi kartı yap" — değerlendirmede eksik çıkan bilgi tek tıkla tekrar kuyruğuna. Bugün: geciken maddeler "Kalan günlere yeniden dağıt" ile sınava kadar en boş günlere kayar (bitenler korunur). Görsel kart: "Hepsini gizle, sırayla sor" modu.
 - Güncel notlarda karşılığı olmayan modül soruları 2028 ders notlarından eşleniyor ("[2028] …" dersleri; M3'te +25 soru).

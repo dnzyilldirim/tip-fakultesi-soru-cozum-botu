@@ -85,6 +85,7 @@ struct SectionBar: View {
                         selection: Binding(get: { state.section == .cozum ? 0 : 1 },
                                            set: { if $0 == 0 { state.section = .cozum } else { state.enterStudy() } }), compact: true)
             Spacer()
+            ClockBadge()
             if state.section != .cozum {
                 Text("Dönem \(state.donem) · Modül \(state.modul)").font(.caption).foregroundStyle(.secondary)
             }

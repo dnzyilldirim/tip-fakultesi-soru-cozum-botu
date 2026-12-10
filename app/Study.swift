@@ -156,6 +156,15 @@ struct LessonPane: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if let p = LessonProgress.load(state).first(where: { $0.id == noteID }) {
+                    HStack(spacing: 6) {
+                        ProgressView(value: p.total).frame(width: 60).controlSize(.mini)
+                        Text("%\(Int(p.total * 100))").font(.caption.monospacedDigit().weight(.semibold))
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 4).glassCapsule()
+                    .help("Ders ilerlemesi · not \(p.readMin)/\(p.readTarget) dk" + (p.qAll > 0 ? " · soru \(p.qDone)/\(p.qAll)" : "")
+                          + (p.cardsAll > 0 ? " · bilgi kartı \(p.cardsDone)/\(p.cardsAll)" : ""))
+                }
                 GlassTabBar(items: LearnTab.order.map { ($0.rawValue, $0.title) }, selection: $state.learnTab, compact: true)
                     .fixedSize()
             }

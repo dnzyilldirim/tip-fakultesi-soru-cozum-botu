@@ -530,6 +530,10 @@ struct StatsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("İstatistik").font(.largeTitle.weight(.bold))
+                TimeStats()
+                LessonProgressView()
+                ExamProgressView()
+                Text("Sorular").font(.title2.weight(.semibold)).padding(.top, 6)
                 HStack(spacing: 24) {
                     stat("\(total)", "çözülen")
                     stat(graded > 0 ? "%\(ok * 100 / graded)" : "—", "başarı")
