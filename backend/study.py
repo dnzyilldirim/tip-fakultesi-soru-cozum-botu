@@ -411,8 +411,9 @@ def links(con, donem: int, modul: int, nid: str | None = None) -> list[dict]:
             full = " ".join(tx for _, _, tx in ctx.chunks[a][:30])
             for t in shared:
                 words.append(surface(full, t) or t)
-            pre = (ctx.modul.get(b, 0) < ctx.modul.get(a, 0)) or (
-                branch(a) == branch(b) and sess(a) is not None and sess(b) is not None and sess(b) < sess(a))
+            # Önkoşul: daha önceki modül, ya da AYNI modülde aynı branşın daha önceki oturumu (başka modülün s-numarası karşılaştırılmaz)
+            ma, mb = ctx.modul.get(a, 0), ctx.modul.get(b, 0)
+            pre = mb < ma or (mb == ma and branch(a) == branch(b) and sess(a) is not None and sess(b) is not None and sess(b) < sess(a))
             out.append(dict(a=a, a_lesson=ctx.lesson.get(a, ""), b=b, b_lesson=ctx.lesson.get(b, ""), b_modul=ctx.modul.get(b),
                             score=round(s, 2), shared=words, prereq=pre))
     out.sort(key=lambda x: -x["score"])
