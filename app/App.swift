@@ -44,13 +44,17 @@ struct ContentView: View {
             switch state.section {
             case .cozum: solveUI
             case .harita: HeatmapView()
-            case .plan: SectionPlaceholder(section: .plan, items: ["Ağırlık tablosu · günlük plan · Bugün ekranı"])
+            case .calisma: SectionPlaceholder(section: .calisma, items: ["Önce kendin çöz · hata türü · tekrar kutuları · istatistik · deneme"])
+            case .plan: PlanView()
             case .ders: SectionPlaceholder(section: .ders, items: ["Ders kartı · bilgi kartları · Beni sına · okurken sor"])
             }
         }
         .onAppear {
             guard !started else { return }
             started = true
+            if UserDefaults.standard.object(forKey: "openToday") as? Bool ?? true, state.hasTodayPlan() {
+                UserDefaults.standard.set(0, forKey: "planTab"); state.section = .plan
+            }
             state.checkConnections()
             state.loadExams()
         }

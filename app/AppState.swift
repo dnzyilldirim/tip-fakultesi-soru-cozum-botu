@@ -902,7 +902,7 @@ final class AppState: ObservableObject {
     }
 
     /// Notun ait olduğu yıl (Drive'daki dönem klasörü; notes_d*_m*.json "year" alanı)
-    private func noteYear(_ id: String) -> Int? {
+    func noteYear(_ id: String) -> Int? {
         let url = DB.root.appendingPathComponent("notes_d\(donem)_m\(modul).json")
         guard let d = try? Data(contentsOf: url), let list = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return nil }
         return list.first { $0["id"] as? String == id }?["year"] as? Int
@@ -985,6 +985,12 @@ final class AppState: ObservableObject {
     }
 
     @Published var section: AppSection = .cozum
+    /// Ders öğrenme sekmesinde seçili not; soru çalışmasında süzülecek not (nil = tüm modül)
+    @Published var learnNote: String?
+    @Published var practiceNote: String?
+    @Published var learnTab = 0
+    /// Plan/ders/çalışma görünümleri DB yazınca artar
+    @Published var studyVersion = 0
     /// Isı haritası sekmesinde seçili ders notu
     @Published var heatNote: String?
     /// Isı haritası sekmesinin sağındaki not PDF'i (yol) ve gidilecek sayfa

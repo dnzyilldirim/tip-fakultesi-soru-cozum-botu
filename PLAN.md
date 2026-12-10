@@ -23,9 +23,9 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 - [x] 16 Benzer sorular — çözülen sorunun konusunun diğer yıllardaki soruları.
 
 ## Planlama (öncelikli)
-- [ ] 17 Ağırlık tablosu (planlamanın girdisi olduğu için öne alındı) — ders/hoca başına yıllık ortalama soru sayısı, süren/biten konular.
-- [ ] 25 Çalışma planı — sınav tarihi + ders ağırlığı (+ ileride zayıf yerler 11/14) → günlük "oku / çöz / tekrar et" listesi.
-- [ ] 26 "Bugün" ana ekranı — açılışta günün planı.
+- [x] 17 Ağırlık tablosu (planlamanın girdisi olduğu için öne alındı) — ders/hoca başına yıllık ortalama soru sayısı, süren/biten konular.
+- [x] 25 Çalışma planı — sınav tarihi + ders ağırlığı (+ ileride zayıf yerler 11/14) → günlük "oku / çöz / tekrar et" listesi.
+- [x] 26 "Bugün" ana ekranı — açılışta günün planı.
 
 ## Ders öğrenme
 - [ ] 19 Ders kartı — sabit şablon: hedefler, karşılaştırma tabloları, en çok çıkan 5 nokta, kısaltmalar.
@@ -33,6 +33,17 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 - [ ] 22 "Beni sına" — açık uçlu soru + nota göre değerlendirme.
 - [ ] 23 Okurken sor — not paragrafı seç → açıklama yanda.
 - [ ] 24 Dersler arası bağlantılar — ortak kavramlar, ön koşul önerileri.
+
+## Sabah — Neon ile kusursuzlaştırma (kullanıcı isteği, 11 Ara)
+Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçirilecek. Hedef: **tüm oranlar %90 üstü.**
+- [ ] N1 Modül sınavlarında ders eşlemesi: ders düzeyinde %72 (modelsiz), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
+- [ ] N2 Final/büt modül ayrımı: 61/80 → Neon ile belirsizler; final/büt ders eşlemesi.
+- [ ] N3 Tekrar grupları: benzer geri çağırma 30/57 (kesinlik %100) → eşik/Neon doğrulaması.
+- [ ] N4 Bu gece kurulan özelliklerin algoritmaları (aşağıdaki "Sabah sorulacaklar").
+
+### Sabah sorulacaklar (düşük kalanlar / kullanıcı kararı gerekenler)
+- Plan (25): okuma süresi = parça sayısı × 5 dk (15–120), çözme = soru × 1,5 dk, tekrar +1/+4 gün. Bu katsayılar sana uyuyor mu? Ders sırası "çok soru çıkan önce" mi, müfredat sırası mı olsun?
+- Ağırlık (17): "süren/biten konu" = notun yılı (2030 ✓ / 2029 eski). Elle "bitti" işaretlemek ister misin?
 
 ## Yarın — Soru çalışması + deneme (bu gece yapılmayacak)
 - [ ] 11 Önce kendin çöz modu — şık seç, süre (isteğe bağlı), sonra çözüm.

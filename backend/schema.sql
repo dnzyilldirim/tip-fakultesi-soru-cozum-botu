@@ -61,8 +61,11 @@ CREATE TABLE IF NOT EXISTS cards (
 -- Çalışma planı (madde 25)
 CREATE TABLE IF NOT EXISTS plan (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    day TEXT, kind TEXT, ref TEXT, title TEXT, minutes INTEGER, done INTEGER DEFAULT 0
+    day TEXT, kind TEXT, ref TEXT, title TEXT, minutes INTEGER, done INTEGER DEFAULT 0,
+    donem INTEGER, modul INTEGER
 );
+-- Soru tekrarı (Leitner kutuları; madde 13)
+CREATE TABLE IF NOT EXISTS qreview (qid TEXT PRIMARY KEY, box INTEGER DEFAULT 1, due REAL, last REAL);
 
 -- "Bu çözüm yanlış" geri bildirimleri (madde 10)
 CREATE TABLE IF NOT EXISTS feedback (

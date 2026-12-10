@@ -91,12 +91,13 @@ struct Question: Identifiable, Hashable {
 
 /// Pencerenin üstündeki ana sekmeler: Çözüm arayüzü değişmeden kalır, diğerleri kendi ekranını açar
 enum AppSection: String, CaseIterable, Identifiable {
-    case cozum, harita, plan, ders
+    case cozum, harita, calisma, plan, ders
     var id: String { rawValue }
     var title: String {
         switch self {
         case .cozum: return "Çözüm"
         case .harita: return "Isı haritası"
+        case .calisma: return "Soru çalışması"
         case .plan: return "Çalışma planı"
         case .ders: return "Ders öğrenme"
         }
@@ -105,6 +106,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         switch self {
         case .cozum: return "text.book.closed"
         case .harita: return "flame"
+        case .calisma: return "checklist"
         case .plan: return "calendar"
         case .ders: return "rectangle.stack"
         }

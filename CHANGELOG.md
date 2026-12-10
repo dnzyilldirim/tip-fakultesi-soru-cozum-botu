@@ -2,6 +2,9 @@
 
 ## Yayınlanmamış
 
+### Çalışma planı
+- Yeni "Çalışma planı" sekmesi: Bugün ekranı (açılışta günün planı), sınav tarihine göre otomatik plan, ders ağırlık tablosu (soru sayısı, yıllık ortalama, pay, eğilim, not yılı).
+
 ### Altyapı
 - Yerel veritabanı (SQLite): kayıtlı çözümler ve sohbetler veritabanına taşındı (eski dosyalar yedek olarak duruyor).
 - Görev bazlı model seçimi: Ayarlar > Görev modelleri. Varsayılan: çözüm/özet/sohbet Gemini 4 Neon low, indeksleme Gemini 4 Carbon low, anahtarla çelişen sorular Orchestrator. Claude varsayılan olarak kapalı.
