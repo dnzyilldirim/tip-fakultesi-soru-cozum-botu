@@ -6,8 +6,12 @@ import Vision
 guard CommandLine.arguments.count > 1, let doc = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1])) else { exit(1) }
 
 func broken(_ t: String) -> Bool {
+    // Görsel slayt PDF'i: metin katmanı birkaç harfin tekrarından ibaret (ör. 15 sayfada 50 tekil karakter)
+    let letters = t.filter { $0.isLetter }
+    if !letters.isEmpty && Set(letters.lowercased()).count < 12 { return true }
     let words = t.split { !$0.isLetter }.map(String.init)
-    if words.count < 30 { return t.trimmingCharacters(in: .whitespacesAndNewlines).count < 40 }
+    // Sayfada yalnızca başlık/altbilgi satırı varsa (görsel slayt) yazı tanıma denenir; daha uzun metin çıkarsa o alınır
+    if words.count < 30 { return t.trimmingCharacters(in: .whitespacesAndNewlines).count < 200 }
     let short = words.filter { $0.count <= 2 }.count
     let repeats = (try? NSRegularExpression(pattern: #"(\p{L})\1{4,}"#))?.numberOfMatches(in: t, range: NSRange(location: 0, length: (t as NSString).length)) ?? 0
     return Double(short) / Double(words.count) > 0.4 || repeats > 3
@@ -28,6 +32,6 @@ func ocr(_ page: PDFPage) -> String {
 for i in 0..<doc.pageCount {
     guard let page = doc.page(at: i) else { print("\u{0C}"); continue }
     var s = page.string ?? ""
-    if broken(s) { let o = ocr(page); if o.count > s.count / 2 { s = o } }
+    if broken(s) { let o = ocr(page); if o.count > (s.count < 200 ? s.count : s.count / 2) { s = o } }
     print(s); print("\u{0C}")
 }

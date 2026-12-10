@@ -865,6 +865,11 @@ def split_chunks(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def is_ghost(full: str) -> bool:
+    """Metin katmanı neredeyse boş ya da birkaç karakterin tekrarı olan (görsel/taranmış) not."""
+    return len({c for c in full.lower() if c.isalpha()}) < 20 or sum(c.isalpha() for c in full) < 150
+
+
 def build_chunks(con, donem: int, modul: int, notes: list | None = None, target: int | None = None, prefix: str = "") -> int:
     """Modülün ders notlarını parçalayıp chunks tablosuna yazar (not listesi değişmediyse dokunmaz).
     notes/target/prefix: eski yıl notları için (ör. 2028 notları modul=100+m, ders adı "[2028] …")."""
@@ -873,8 +878,15 @@ def build_chunks(con, donem: int, modul: int, notes: list | None = None, target:
     key = f"chunks_{donem}_{tgt}_v2"
     want = ",".join(sorted(n["id"] for n in notes))
     got = con.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
-    if got and got[0] == want:
+    # Metni okunamayan (görsel) notlar bir kez yazı tanımayla yeniden okunur
+    ocr_key = f"ocr_v1_{donem}_{tgt}"
+    ghosts = [r["note_id"] for r in DBM.rows(con, "SELECT note_id, GROUP_CONCAT(text, '') t FROM chunks WHERE donem=? AND modul=? GROUP BY note_id",
+                                             (donem, tgt)) if is_ghost(r["t"] or "")]
+    if got and got[0] == want and not (ghosts and not con.execute("SELECT 1 FROM meta WHERE k=?", (ocr_key,)).fetchone()):
         return len(notes)
+    for g in ghosts:
+        (NOTES / f"{g}.txt").unlink(missing_ok=True)
+    con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (ocr_key, ",".join(ghosts)))
     emit(type="index", stage="Ders notları parçalanıyor", done=0, total=len(notes))
 
     def load(n):
@@ -1143,7 +1155,7 @@ def dedup_note_rows(rows: list[dict]) -> list[dict]:
     for nid, rs in by.items():
         full = "".join(x["text"] or "" for x in sorted(rs, key=lambda x: x["idx"]))
         # Hayalet (görsel/taranmış) PDF: metin katmanı neredeyse boş ya da birkaç karakterin tekrarı → indekse gürültü katar
-        if len({c for c in full.lower() if c.isalpha()}) < 20 or sum(c.isalpha() for c in full) < 150:
+        if is_ghost(full):
             ghosts.append(rs[0]["lesson"])
             continue
         h = hashlib.sha1(full.encode()).hexdigest()
@@ -2005,7 +2017,8 @@ BEKLENEN (çıkmış doğru şık ya da paragraf özü): {req.get('expected', ''
 ÖĞRENCİ CEVABI: {req.get('answer', '')}
 PARAGRAF:
 {req.get('text', '')[:4000]}"""
-        out = run_model(main, prompt)
+        # Ders kartı Opus (kalite); açıklama ve değerlendirme önce Gemini API (ücretsiz, hızlı), olmazsa seçili model
+        out = run_model(main, prompt) if op == "card_ai" else rerank_call(main, prompt)
         if op == "card_ai":
             out, moved = apply_card_moves(con, ST, req, out)
             if moved:
