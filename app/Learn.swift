@@ -144,6 +144,8 @@ struct LessonCardView: View {
         .onDisappear { if speaker.speaking { Speaker.shared.toggle("") } }
         .onAppear {
             ai = state.meta("cardai_\(noteID)")
+            // Kart yoksa model hazırsa kendiliğinden oluşturulur (bir kez; sonra kayıtlı kart açılır)
+            if ai == nil, !aiRunning, !state.availableProviders.isEmpty { runAI() }
             if !compact { state.study("card", note: noteID) { e in if e["type"] as? String == "card" { card = e["data"] as? [String: Any] } } }
         }
     }

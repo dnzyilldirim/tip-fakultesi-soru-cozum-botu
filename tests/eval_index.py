@@ -68,7 +68,20 @@ if lab6.exists():
         t = qtext(g["qid"])
         if t and g.get("ders") and g.get("emin", True) and g["qid"] in mod_of:
             gold.append((t, mod_of[g["qid"]], mod_of[g["qid"]], g["ders"], "etiket6"))
-rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=3")]
+for mn in (3, 4):   # Gemini modül etiketleri (anahtar: Q → "ayni:<qid>")
+    res, key = ROOT / f"handoff/etiket-m{mn}-sonuc.json", ROOT / f"handoff/.etiket-m{mn}-anahtar.json"
+    if res.exists() and key.exists():
+        km = json.loads(key.read_text())
+        for g in json.loads(res.read_text()):
+            k = km.get(g["id"], "")
+            r = con.execute("SELECT text FROM questions WHERE id=? OR text_hash=? LIMIT 1", (k.split(":", 1)[-1], k)).fetchone()
+            t = g.get("ders") and r and r[0]
+            if t:
+                gold.append((t, mn, mn, g["ders"], "etiket6"))
+rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=3 AND modul < 100")]
+if "--dedup" in sys.argv or "--prod" in sys.argv:
+    import cikmis_backend as CB  # noqa: E402
+    rows = CB.dedup_note_rows(rows)
 lesson_of = {r["note_id"]: r["lesson"] for r in rows}
 
 
@@ -122,6 +135,20 @@ if __name__ == "__main__":
         for ob in (0.85, 1.0, 1.1, 1.25, 1.5):
             d = run(k1=1.6, b=0.6, opt_w=1.0, second_w=0.7, own_bias=ob, title_w=1.0, nb_w=0.3)
             print(f"own_bias={ob}: modül {d[0]}/{len(gold)} · ders {d[1]}/{d[2]}")
+        sys.exit()
+    if "--prod" in sys.argv:   # üretim ayarları: ders top-1 ve top-8 kapsama (yalnızca modül sınavları)
+        import cikmis_backend as CB  # noqa: E402
+        P = CB.IX_PARAMS
+        ix = IX.DonemIndex(rows, k1=P["k1"], b=P["b"])
+        g2 = [g for g in gold if g[4] in ("fixture", "etiket6") and g[3]]
+        t1 = t8 = 0
+        for t, em, gm, gd, _ in g2:
+            q = ix.query_weights(t, P["opt_w"])
+            ranked = ix.rank_notes(ix.chunk_scores(q), P["second_w"], q, P["title_w"], P["nb_w"])
+            inmod = [x for x in ranked if ix.note_mod[x[1]] == gm]
+            t1 += bool(inmod) and same_lesson(lesson_of[inmod[0][1]], gd)
+            t8 += any(same_lesson(lesson_of[x[1]], gd) for x in inmod[:8])
+        print(f"üretim: ders top-1 {t1}/{len(g2)} (%{100*t1/max(1,len(g2)):.1f}) · top-8 {t8}/{len(g2)} (%{100*t8/max(1,len(g2)):.1f})")
         sys.exit()
     if "--quick" in sys.argv:
         d = run(k1=1.6, b=0.6, opt_w=1.0, second_w=0.7, own_bias=0.85)

@@ -29,12 +29,16 @@ def norm(text: str) -> str:
 def toks(text: str) -> list[str]:
     """4+ harfli kelimelerin ilk 6 harfi (Türkçe ekleri kabaca atar); sayılı terimler (ör. 'il-6', 'b12') korunur."""
     out = []
+    # 3 harfli tıbbi kısaltmalar (GFR, TSH, KOK…): metinde BÜYÜK harfle geçenler korunur
+    abbr = {norm(a) for a in re.findall(r"\b[A-ZÇĞİÖŞÜ]{3}\b", text or "")} - STOP
     for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)?", norm(text)):
         if len(w) < 3 or w in STOP or w.isdigit():
             continue
-        if len(w) == 3 and not any(c.isdigit() for c in w):
+        if len(w) == 3 and not any(c.isdigit() for c in w) and w not in abbr:
             continue
         out.append(w[:6])
+        if len(w) > 6:   # çift token: 6 harflik kök çarpışmasını (hipert-ansiyon/-rofi/-iroidi) ayırır
+            out.append("~" + w[:8])
     return out
 
 

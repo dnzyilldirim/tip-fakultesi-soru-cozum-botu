@@ -978,12 +978,25 @@ def answer_from_expl(expl: str) -> str | None:
 CANDIDATES = """Tıp fakültesi sınav soruları ve her biri için ADAY DERS NOTLARI var. Her sorunun hangi adayın konusu olduğunu seç.
 Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
 <soru kimliği>: <aday numarası>
-Adayların hiçbiri sorunun konusu değilse 0 yaz.
+Her adayın yanında o notun soruya en yakın pasajından bir kesit var. Yalnızca ders adı benzerliğine değil, kesitin sorudaki kavramı
+gerçekten içerip içermediğine bak. Adayların hiçbiri sorunun konusunu kapsamıyorsa mutlaka 0 yaz.
 
 {items}"""
 
 
-def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]], maxlen: int = 260, batch_n: int = 50) -> dict[str, int]:
+def evidence(ix, qw: dict, ci: int, n: int = 200) -> str:
+    """Notun en iyi parçasından soruya en çok terim paylaşan cümle(ler): pasaj-kanıtlı reranking için ~200 krk kesit."""
+    import indexer as IX
+    text = " ".join((ix.rows[ci].get("text") or "").split())
+    sents = re.split(r"(?<=[.!?;:])\s+|\s+[•▪·-]\s+", text) or [text]
+    best = max(range(len(sents)), key=lambda i: sum(qw.get(w, 0) for w in set(IX.toks(sents[i]))), default=0)
+    out = sents[best]
+    if len(out) < n and best + 1 < len(sents):
+        out += " " + sents[best + 1]
+    return out[:n]
+
+
+def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]], maxlen: int = 450, batch_n: int = 30) -> dict[str, int]:
     """items: (qid, metin, aday adları) → {qid: seçilen aday sırası (0 tabanlı) | -1 hiçbiri}. 50'şerli, kısa metin."""
     out: dict[str, int] = {}
     for b in range(0, len(items), batch_n):
@@ -1039,10 +1052,33 @@ def pick_from_list(pt: dict, items: list[tuple[str, str]], lessons: list[str], m
 
 
 # Eşleme eşikleri (tests/eval_index.py ile altın veride ayarlandı)
-IX_PARAMS = dict(k1=1.6, b=0.6, opt_w=1.0, second_w=0.35, own_bias=0.85, title_w=1.0, nb_w=0.3)
+def dedup_note_rows(rows: list[dict]) -> list[dict]:
+    """Karakteri karakterine aynı kopya notları tekilleştirir (puanı bölüp marjı 1,00'e düşürüyorlar); daha uzun adlı olan kalır."""
+    import hashlib
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        by.setdefault(r["note_id"], []).append(r)
+    keep: dict[str, str] = {}
+    ghosts = []
+    for nid, rs in by.items():
+        full = "".join(x["text"] or "" for x in sorted(rs, key=lambda x: x["idx"]))
+        # Hayalet (görsel/taranmış) PDF: metin katmanı neredeyse boş ya da birkaç karakterin tekrarı → indekse gürültü katar
+        if len({c for c in full.lower() if c.isalpha()}) < 20 or sum(c.isalpha() for c in full) < 150:
+            ghosts.append(rs[0]["lesson"])
+            continue
+        h = hashlib.sha1(full.encode()).hexdigest()
+        if h not in keep or len(rs[0]["lesson"] or "") > len(by[keep[h]][0]["lesson"] or ""):
+            keep[h] = nid
+    ok = set(keep.values())
+    if ghosts:
+        log(f"metni okunamayan (görsel) {len(ghosts)} not indeks dışı: {', '.join(g[:40] for g in ghosts[:5])}")
+    return [r for r in rows if r["note_id"] in ok]
+
+
+IX_PARAMS = dict(k1=1.6, b=0.6, opt_w=1.0, second_w=0.35, own_bias=0.85, title_w=2.0, nb_w=0.3)
 NOTE_MISSING = 0.7        # modül sınavında: modülün en iyi notu, dönemdeki en iyi notun bu oranından düşükse "notta yok"
 MOD_MARGIN_ASK = 1.4      # dönem sonu sorusunda iki modülün puanı bu orandan yakınsa modele sor
-LESSON_MARGIN_ASK = 1.15  # modül içinde iki dersin puanı bu orandan yakınsa aday olur…
+LESSON_MARGIN_ASK = 1.55  # modül içinde iki dersin puanı bu orandan yakınsa aday olur…
 LESSON_ASK_MAX = 250      # …ama token için yalnızca en belirsiz 250 benzersiz soru modele gider (~5 kısa çağrı)
 MOD_ASK_MAX = 250         # dönem sonu sorularında da en belirsiz 250 benzersiz soru (~5 kısa çağrı)
 
@@ -1065,6 +1101,7 @@ def cmd_index(req: dict):
             if not DBM.broken(r["text"])]
     if not any(r["modul"] == modul for r in rows):
         raise RuntimeError("Ders notu parçası yok (Drive'da bu modülün notu bulunamadı)")
+    rows = dedup_note_rows([dict(r) for r in rows])
     ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
     lesson_of = {r["note_id"]: r["lesson"] for r in rows}
     now = time.time()
@@ -1085,7 +1122,7 @@ def cmd_index(req: dict):
     elif req.get("remap") == "keep_model":
         # Modelin verdiği kararlar korunur (yeniden token harcanmaz); geri kalanı modelsiz yeniden kurulur
         qs = [r["id"] for r in DBM.rows(con, """SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
-                                               WHERE q.donem=? AND q.modul=? AND (m.method IS NULL OR m.method != 'model')""", (donem, modul))]
+                                               WHERE q.donem=? AND q.modul=? AND (m.method IS NULL OR m.method NOT IN ('model', 'opus', 'gemini'))""", (donem, modul))]
     elif req.get("remap"):
         qs = [r["id"] for r in DBM.rows(con, "SELECT id FROM questions WHERE donem=? AND modul=?", (donem, modul))]
     if not qs:
@@ -1121,7 +1158,7 @@ def cmd_index(req: dict):
         lmargin = inmod[0][0] / inmod[1][0] if len(inmod) > 1 and inmod[1][0] > 0 else 9.0
         if multi and (mod_margin < MOD_MARGIN_ASK or broken):
             # Aday: en iyi 4 not (farklı modüllerden olabilir)
-            cands = ranked[:4]
+            cands = ranked[:8]
         elif multi and pm != modul:
             s_, nid, ci_ = mod_best[pm]
             decided[qid] = {"method": "disi", "lesson": f"D{donem} M{pm} · {lesson_of[nid]}", "score": s_, "margin": mod_margin}
@@ -1132,7 +1169,7 @@ def cmd_index(req: dict):
             decided[qid] = {"method": "yok", "lesson": f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}", "score": inmod[0][0], "margin": lmargin}
             continue
         elif inmod and (lmargin < LESSON_MARGIN_ASK or broken):
-            cands = inmod[:3]
+            cands = inmod[:6]
         elif inmod:
             s_, nid, ci_ = inmod[0]
             decided[qid] = {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": s_, "margin": lmargin}
@@ -1141,7 +1178,8 @@ def cmd_index(req: dict):
             decided[qid] = {"method": "yok"}
             continue
         ask_opts[qid] = [(nid, ci_) for _, nid, ci_ in cands]
-        ask.append((qid, text, [f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}" for _, nid, _ in cands]))
+        ask.append((qid, text, [f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]} | Kesit: \"{evidence(ix, qw, ci_)}\""
+                                for _, nid, ci_ in cands]))
         ask_margin[qid] = (mod_margin if multi else lmargin, multi)
         # model yoksa ilk aday geçerli
         s_, nid, ci_ = cands[0]
@@ -1161,7 +1199,7 @@ def cmd_index(req: dict):
         for it in sorted(ask, key=lambda it: ask_margin[it[0]][0]):
             kind = ask_margin[it[0]][1]
             if qrows[it[0]]["text_hash"] not in rep_of:
-                if used[kind] >= (MOD_ASK_MAX if kind else LESSON_ASK_MAX):
+                if used[kind] >= int(req.get("ask_max") or (MOD_ASK_MAX if kind else LESSON_ASK_MAX)):
                     continue
                 used[kind] += 1
             h = qrows[it[0]]["text_hash"]
@@ -1297,7 +1335,7 @@ def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus",
     import indexer as IX
     lm0 = lesson_mod if lesson_mod is not None else modul
     rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=? AND (modul < 100 OR modul = ?)", (donem, lm0))]
-    rows = [{**r, "lesson": fix_mojibake(r["lesson"] or "")} for r in rows]
+    rows = dedup_note_rows([{**r, "lesson": fix_mojibake(r["lesson"] or "")} for r in rows])
     ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
     qs = con.execute("""SELECT q.id, q.text, q.exam_name, q.exam_year, COALESCE(g.gid, q.text_hash, q.id) AS uq, m.method
                         FROM questions q LEFT JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni' LEFT JOIN mappings m ON m.qid = q.id
@@ -1375,6 +1413,40 @@ def cmd_old_notes(req: dict):
                            "opus" if pt.get("provider") == "claude" else "gemini")
     build_groups(con, donem, modul)
     emit(type="old_notes", notes=len(notes), asked=len(reps), mapped=ok, none=sum(1 for v in picks.values() if v < 0))
+    emit(type="done")
+
+
+def cmd_pipeline(req: dict):
+    """Drive bağlanıp sorular indekslendikten sonra otomatik çalışan model aşamaları (modül başına, soru sayısı değişince):
+    1) modül sınavı sorularını tüm ders listesinden modele seçtir (opus/gemini kararları korunur),
+    2) hâlâ karşılıksız ("yok") kalanlar için bir önceki kohortun (ör. 2028) notlarına bak,
+    3) tekrar gruplarını yeniden kur."""
+    donem, modul = int(req["donem"]), int(req["modul"])
+    pt = (req.get("participants") or [{"provider": "claude", "model": "opus", "effort": "low"}])[0]
+    method = "opus" if pt.get("provider") == "claude" else "gemini"
+    con = DBM.connect(CACHE)
+    emit(type="index", stage="Dersler modele soruluyor", done=0, total=1)
+    ix, todo, reps, lessons, notes_of = remap_prepare(con, donem, modul)
+    if reps:
+        picks = pick_from_list(pt, reps, lessons, maxlen=600, batch_n=60)
+        remap_apply(con, ix, todo, picks, lessons, notes_of, method)
+    old = 0
+    try:
+        ys = [y for y, _ in year_folders(drive(), donem)]
+        for year in ys[2:3]:   # birincil + yedek kohorttan sonraki ilk yıl
+            notes = year_notes(donem, modul, year)
+            if not notes:
+                continue
+            emit(type="index", stage=f"{year} notları hazırlanıyor", done=0, total=1)
+            build_chunks(con, donem, modul, notes=notes, target=100 + modul, prefix=f"[{year}] ")
+            ix2, todo2, reps2, lessons2, notes2 = remap_prepare(con, donem, modul, lesson_mod=100 + modul, only={"yok"})
+            if reps2 and lessons2:
+                picks2 = pick_from_list(pt, reps2, lessons2, maxlen=600, batch_n=60)
+                old, _ = remap_apply(con, ix2, todo2, {k: v for k, v in picks2.items() if v >= 0}, lessons2, notes2, method)
+    except Exception as e:  # noqa: BLE001
+        log(f"eski yıl notları atlandı: {e}")
+    build_groups(con, donem, modul)
+    emit(type="pipeline", asked=len(reps), old=old)
     emit(type="done")
 
 
@@ -1801,10 +1873,10 @@ def main():
             cmd_download(args[0], args[1])
         elif cmd == "study":
             cmd_study(json.loads(sys.stdin.read()))
-        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes"):
+        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes", "pipeline"):
             req = json.loads(sys.stdin.read())
             {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,
-             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes}[cmd](req)
+             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes, "pipeline": cmd_pipeline}[cmd](req)
         else:
             raise SystemExit(f"bilinmeyen komut: {cmd}")
     except Exception as e:  # noqa: BLE001

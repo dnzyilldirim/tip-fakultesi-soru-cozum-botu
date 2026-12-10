@@ -621,7 +621,7 @@ final class AppState: ObservableObject {
         // İndeksleyici sürümü değiştiyse (ör. v2: eşleme şeması/modül dışı) eşlemeler baştan kurulur
         let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["index_v7_\(d)_\(m)"]).isEmpty
         let force = force || stale
-        if list.isEmpty && st.mapped >= st.questions && !force { indexing = false; return }
+        if list.isEmpty && st.mapped >= st.questions && !force && meta("pipeline_v1_\(d)_\(m)") == "\(st.questions)" { indexing = false; return }
         Task { @MainActor in
             var done = 0, failed: String?
             if st.mapped < st.questions || force {
@@ -672,6 +672,21 @@ final class AppState: ObservableObject {
                 }
                 self.indexVersion += 1
                 if failed != nil { break }
+            }
+            // Model aşamaları (ders seçimi, eski yıl notları, tekrar grupları): soru sayısı değiştiyse bir kez
+            let sig = "\(self.indexStats().questions)"
+            let key = "pipeline_v1_\(d)_\(m)"
+            if failed == nil, live(), self.meta(key) != sig, !self.availableProviders.isEmpty {
+                self.indexStatus = "Dersler modelle eşleniyor…"
+                var ok = false
+                await self.runBackend(["pipeline"], input: ["donem": d, "modul": m, "participants": self.taskPayload(.index)]) { e in
+                    switch e["type"] as? String {
+                    case "index": if live() { self.indexStatus = "\(e["stage"] as? String ?? "")…" }
+                    case "pipeline": ok = true
+                    default: break
+                    }
+                }
+                if ok { self.setMeta(key, sig); self.studyVersion += 1 }
             }
             self.indexing = false
             self.indexStatus = failed.map { "İndeksleme hatası: \($0)" } ?? ""
