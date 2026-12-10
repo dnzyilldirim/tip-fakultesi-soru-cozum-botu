@@ -36,7 +36,7 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 
 ## Sabah — model ile kusursuzlaştırma (kullanıcı isteği, 11 Ara; model: yalnızca Opus)
 Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçirilecek. Hedef: **tüm oranlar %90 üstü.**
-- [~] N1 Modül sınavlarında ders eşlemesi: Opus + modülün tüm ders listesi (`remap_opus`) altın veride %90 (139/153); M1–M3 uygulandı, M4–M6 sürüyor. Önceki durum: ders düzeyinde %72 (modelsiz; DB'de `tests/check_db_lessons.py` ile %61, emin etiketlerde %69 — 6 soru yanlışlıkla "yok"; aynı-grup oylaması denendi, fayda yok), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
+- [~] N1 Modül sınavlarında ders eşlemesi: Opus + modülün tüm ders listesi (`remap_opus`) altın veride %90 (139/153); M1–M3 Opus ile uygulandı; M3'ün "hiçbiri"leri ve M4 Gemini'de (İstek 8, `tests/labels_io.py import 3 4`); M5–M6 sonra. Önceki durum: ders düzeyinde %72 (modelsiz; DB'de `tests/check_db_lessons.py` ile %61, emin etiketlerde %69 — 6 soru yanlışlıkla "yok"; aynı-grup oylaması denendi, fayda yok), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
 - [ ] N2 Final/büt modül ayrımı: 61/80 → Neon ile belirsizler; final/büt ders eşlemesi.
 - [ ] N3 Tekrar grupları: bu gece modelsiz aynı %58→%95 (kesinlik %76), benzer %36→%61 (kesinlik %89). Kalan: Neon doğrulaması / zincirleme (union-find) kesinlik kaybı.
 - [ ] N4 Bu gece kurulan özelliklerin algoritmaları (aşağıdaki "Sabah sorulacaklar").

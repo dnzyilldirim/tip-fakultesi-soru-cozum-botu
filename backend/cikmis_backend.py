@@ -1221,35 +1221,30 @@ def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float
     return out
 
 
-def cmd_remap_opus(req: dict):
-    """Modül sınavı sorularını tüm ders listesinden modele seçtirir (seçici eşleme; altın veride %90).
-    Tekrar grubu başına bir soru sorulur, kopyalar aynı dersi alır. Model "hiçbiri" derse: yok.
-    Final/büt/toplu sorularına dokunmaz. method = 'opus'."""
+def remap_prepare(con, donem: int, modul: int, redo: bool = False, keep=("opus", "gemini")):
+    """Modül sınavı sorularını tekrar grubuna göre toplar. → (ix, todo grupları, temsilci soru listesi, dersler, ders→not)"""
     import indexer as IX
-    donem, modul = int(req["donem"]), int(req["modul"])
-    pt = (req.get("participants") or [{"provider": "claude", "model": "opus", "effort": "low"}])[0]
-    con = DBM.connect(CACHE)
     rows = [dict(r) for r in con.execute("SELECT note_id, idx, modul, lesson, teacher, page, text FROM chunks WHERE donem=?", (donem,))]
     rows = [{**r, "lesson": fix_mojibake(r["lesson"] or "")} for r in rows]
-    P = IX_PARAMS
-    ix = IX.DonemIndex(rows, k1=P["k1"], b=P["b"])
+    ix = IX.DonemIndex(rows, k1=IX_PARAMS["k1"], b=IX_PARAMS["b"])
     qs = con.execute("""SELECT q.id, q.text, q.exam_name, q.exam_year, COALESCE(g.gid, q.text_hash, q.id) AS uq, m.method
                         FROM questions q LEFT JOIN qgroups g ON g.qid = q.id AND g.kind = 'ayni' LEFT JOIN mappings m ON m.qid = q.id
-                        WHERE q.donem = ? AND q.modul = ?""", (donem, modul)).fetchall()
-    qs = [q for q in qs if not MULTI_MODULE.search(q[2] or "")]
-    redo = req.get("redo", False)
+                        WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = 0""", (donem, modul)).fetchall()
     groups: dict[str, list] = {}
     for q in qs:
         groups.setdefault(q[4], []).append(q)
-    todo = {k: v for k, v in groups.items() if redo or any(x[5] != "opus" for x in v)}
+    todo = {k: v for k, v in groups.items() if redo or any(x[5] not in keep for x in v)}
     lessons = sorted({r["lesson"] for r in rows if r["modul"] == modul})
     notes_of: dict[str, list[str]] = {}
     for r in rows:
         if r["modul"] == modul and r["note_id"] not in notes_of.get(r["lesson"], []):
             notes_of.setdefault(r["lesson"], []).append(r["note_id"])
     reps = [(k, max(v, key=lambda x: len(x[1] or ""))[1] or "") for k, v in todo.items()]
-    emit(type="status", text=f"M{modul}: {len(reps)} benzersiz soru modele soruluyor ({len(lessons)} ders)")
-    picks = pick_from_list(pt, reps, lessons, maxlen=int(req.get("maxlen", 600)), batch_n=int(req.get("batch", 60)))
+    return ix, todo, reps, lessons, notes_of
+
+
+def remap_apply(con, ix, todo: dict, picks: dict[str, int], lessons: list[str], notes_of: dict, method: str) -> tuple[int, int]:
+    """picks: {grup: ders sırası | -1 hiçbiri}. Grubun her sorusu o derse (en uygun paragrafla) ya da 'yok'a yazılır."""
     now, n_ok, n_none = time.time(), 0, 0
     for k, v in todo.items():
         j = picks.get(k)
@@ -1257,25 +1252,36 @@ def cmd_remap_opus(req: dict):
             continue
         for q in v:
             if j < 0:
-                con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,?,NULL,0,0,'yok',?)",
-                            (q[0], None, now))
+                con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,NULL,NULL,NULL,NULL,0,0,'yok',?)",
+                            (q[0], now))
                 continue
             cands = notes_of.get(lessons[j], [])
-            sc = ix.chunk_scores(ix.query_weights(q[1] or "", P["opt_w"]))
+            sc = ix.chunk_scores(ix.query_weights(q[1] or "", IX_PARAMS["opt_w"]))
             best = max(((s_, i) for i, s_ in sc.items() if ix.rows[i]["note_id"] in cands), default=None)
             if best is None:
-                ci = next(i for i, r in enumerate(ix.rows) if r["note_id"] in cands)
-                best = (0.0, ci)
+                best = (0.0, next(i for i, r in enumerate(ix.rows) if r["note_id"] in cands))
             ch = ix.rows[best[1]]
-            con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,9,'opus',?)",
-                        (q[0], ch["note_id"], ch["idx"], ch["lesson"], ch["teacher"], best[0], now))
+            con.execute("INSERT OR REPLACE INTO mappings (qid, note_id, chunk_idx, lesson, teacher, score, margin, method, date) VALUES (?,?,?,?,?,?,9,?,?)",
+                        (q[0], ch["note_id"], ch["idx"], ch["lesson"], ch["teacher"], best[0], method, now))
         n_ok += j >= 0
         n_none += j < 0
     con.commit()
+    return n_ok, n_none
+
+
+def cmd_remap_opus(req: dict):
+    """Modül sınavı sorularını tüm ders listesinden modele seçtirir (seçici eşleme; altın veride %90).
+    Tekrar grubu başına bir soru sorulur, kopyalar aynı dersi alır. Model "hiçbiri" derse: yok. Final/büt'e dokunmaz."""
+    donem, modul = int(req["donem"]), int(req["modul"])
+    pt = (req.get("participants") or [{"provider": "claude", "model": "opus", "effort": "low"}])[0]
+    con = DBM.connect(CACHE)
+    ix, todo, reps, lessons, notes_of = remap_prepare(con, donem, modul, req.get("redo", False))
+    emit(type="status", text=f"M{modul}: {len(reps)} benzersiz soru modele soruluyor ({len(lessons)} ders)")
+    picks = pick_from_list(pt, reps, lessons, maxlen=int(req.get("maxlen", 600)), batch_n=int(req.get("batch", 60)))
+    n_ok, n_none = remap_apply(con, ix, todo, picks, lessons, notes_of, "opus" if pt.get("provider") == "claude" else "gemini")
     build_groups(con, donem, modul)
     emit(type="remap", modul=modul, asked=len(reps), answered=len(picks), lessons=n_ok, none=n_none)
     emit(type="done")
-
 
 def cmd_groups(donem: int, modul: int):
     con = DBM.connect(CACHE)

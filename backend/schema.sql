@@ -93,4 +93,4 @@ LEFT JOIN qgroups g ON g.qid = m.qid AND g.kind = 'ayni'
 WHERE m.note_id IS NOT NULL AND COALESCE(q.multi, 0) = 0 AND q.exam_year GLOB '20[0-9][0-9]'
   AND CAST(q.exam_year AS INTEGER) >= (SELECT CAST(MAX(exam_year) AS INTEGER) - 3 FROM questions WHERE exam_year GLOB '20[0-9][0-9]')   -- son 4 yıl
   AND q.exam_id IN (SELECT exam_id FROM questions GROUP BY exam_id HAVING COUNT(*) <= 160)   -- 160+ soruluk dosya = yıllar boyu derleme
-  AND (m.method IN ('opus', 'model') OR (m.method = 'idf' AND m.margin >= 1.15));
+  AND (m.method IN ('opus', 'gemini', 'model') OR (m.method = 'idf' AND m.margin >= 1.15));
