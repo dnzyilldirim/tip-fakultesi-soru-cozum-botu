@@ -69,3 +69,12 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 
 ## Bağımlılıklar
 2 → 1, 20 · 4 → 1 · 1 → 8, 15, 16, 17, 18, 25 · 2 → 10 · 6 → 7 · (yarın) 11 → 12, 13, 14, 27 · 14 → 25'in ikinci sürümü
+
+## Eşleme Faz 2 — Hibrit arama (tasarım, 2026-12-10)
+- Faz 1 uygulandı: çift token (w[:6] + ~w[:8]), title_w 2.0, BÜYÜK harfli 3 harfli kısaltmalar, hayalet PDF ayıklama, kopya not tekilleştirme, aday 6 (dönem sonu 8) + pasaj kesiti, LESSON_MARGIN_ASK 1.55, keep_model opus/gemini'yi korur. Ölçüm (tests/eval_index.py --prod, 606 soru): ders top-1 %69,1 → %72,9, top-8 %93,6 → %93,7. Başlık taşıma denendi (%72,4), alınmadı. Hayalet: Parazitoloji s8 Leishmania (OCR gerekli).
+- Faz 2 tasarımı:
+  - Tablo `chunk_vecs(note_id, idx, model, dim, vec BLOB)`; vektörler yalnızca not listesi değişince (chunks_v2 anahtarıyla) üretilir.
+  - `embed_texts(texts, kind)`: 1) yerel Ollama `/api/embed` (bge-m3) varsa, 2) Gemini embedding API anahtarı varsa, 3) yoksa Faz 1 aynen (sıfır kurulum).
+  - Soru: BM25 sıralaması + kosinüs sıralaması → RRF (k=60) → ilk 6-8 aday → marj düşükse pasaj kanıtlı model seçimi.
+  - Kabul ölçütü: eval --prod top-8 ≥ %97, top-1 ≥ %80; değilse Faz 2 kapalı kalır.
+  - Açık soru: CLI ile gelen Gemini (agy) embedding vermiyor; API anahtarı ya da yerel Ollama gerekiyor → kullanıcıya sorulacak.
