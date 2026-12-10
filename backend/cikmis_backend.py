@@ -1286,10 +1286,7 @@ def cmd_index(req: dict):
                 if it[0] == qid:
                     ask[k_] = (qid, it[1], [cand_text(ix, qw, donem, nid, ci_, lesson_of[nid]) for _, nid, ci_ in fused])
                     break
-            nid, ci_ = fused[0][1], fused[0][2]
-            if ix.note_mod[nid] == modul:
-                decided[qid] = {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": decided[qid].get("score", 0.0),
-                                "margin": decided[qid].get("margin", 0.0)}
+            # Modelsiz varsayılan BM25'in ilk adayı kalır (ölçüm: hibrit top-1 %65,9 < BM25 %71,6; hibrit top-6 kapsama %94,6 > %90,9)
 
     # 2) Yalnızca belirsizler modele (aday listesiyle, kısa); aynı soru bir kez
     pt = (req.get("participants") or [None])[0]
@@ -1906,6 +1903,70 @@ def apply_card_moves(con, ST, req: dict, md: str) -> tuple[str, int]:
     return clean, moved
 
 
+CARDS_AI = """Tıp fakültesi öğrencisi için "{lesson}" dersinden BOŞLUK DOLDURMA bilgi kartları yaz. Yalnızca aşağıdaki NOT PARAGRAFLARINA dayan.
+Kurallar:
+- {n} kart. Her kart tek bir sınav bilgisini sorar; boşluk "____" ile gösterilir, cevap 1-4 kelime.
+- Boşluğa dersin başlık kelimesini ya da paragrafta zaten geçen genel terimi koyma; ayırt edici bilgiyi koy: ilaç/etken adı, mekanizma, sayısal değer (birimiyle), sınıflama, ilk tercih, tanı yöntemi, karakteristik bulgu.
+- Önce ÇIKMIŞ SORULARDA sorulan bilgileri karta çevir, sonra notta vurgulanan diğer bilgileri.
+- Çıkmış sorunun metnini ya da şıklarını karta kopyalama; bilgiyi kendi cümlenle, notun terimleriyle yaz.
+- Ön yüz tek cümle (en çok ~25 kelime) ve bağlamı yeterli olsun (cevap tahmin edilebilir değil, ama tek doğru cevabı olsun).
+Çıktı: yalnızca JSON dizi, başka hiçbir şey yazma:
+[{{"on": "… ____ …", "arka": "cevap", "p": <paragraf numarası>}}]
+
+ÇIKMIŞ SORULAR (doğru cevap biliniyorsa yanında):
+{questions}
+
+NOT PARAGRAFLARI:
+{paras}"""
+
+
+def make_cards_ai(con, ST, req: dict) -> dict:
+    """Model ile boşluk doldurma kartları (Gemini API flash → yedek katılımcı). Tekrara girmemiş modelsiz kartların yerini alır."""
+    from collections import Counter
+    d, nid, lesson = int(req.get("donem", 3)), req.get("note_id"), req.get("lesson", "")
+    ctx = ST.Ctx(con, d)
+    qs = ctx.questions(nid)
+    heat = Counter(q["chunk"] for q in qs)
+    chunks = sorted(ctx.chunks.get(nid, []), key=lambda c: (-heat.get(c[0], 0), c[0]))
+    paras, size = [], 0
+    for idx, _, text in chunks:
+        t = " ".join(ctx.clean(nid, text).split())
+        if len(t) < 80:
+            continue
+        paras.append(f"[{idx}] {t[:1400]}")
+        size += len(paras[-1])
+        if size > 14000:
+            break
+    lines = []
+    for q in qs[:25]:
+        stem, opts = ST.options(q["text"])
+        ans = f" → {opts.get(q['key'], '')}" if q["key"] and q["key"] in opts else ""
+        lines.append(f"- {stem[:200]}{ans}")
+    n = int(req.get("limit", 20))
+    prompt = CARDS_AI.format(lesson=lesson, n=n, questions="\n".join(lines) or "(yok)", paras="\n\n".join(paras))
+    pt = (req.get("participants") or [None])[0]
+    raw = rerank_call(pt, prompt)
+    m = re.search(r"\[.*\]", raw, re.S)
+    items = json.loads(m.group(0)) if m else []
+    valid_idx = {c[0] for c in chunks}
+    now = time.time()
+    rows = []
+    for it in items:
+        on, arka = str(it.get("on", "")).strip(), str(it.get("arka", "")).strip()
+        if "____" not in on or not arka or len(arka.split()) > 6 or arka.lower() in on.lower():
+            continue
+        p = it.get("p") if it.get("p") in valid_idx else None
+        rows.append((nid, lesson, p, "ai", on, arka, 1, now, now))
+    if rows:
+        # Hiç tekrar edilmemiş modelsiz kartlar (kutu 1, ileri tarihli değil) yerini model kartlarına bırakır
+        con.execute("DELETE FROM cards WHERE note_id=? AND kind='cloze' AND box=1", (nid,))
+        have = {r[0] for r in con.execute("SELECT front FROM cards WHERE note_id=?", (nid,))}
+        rows = [r for r in rows if r[4] not in have]
+        con.executemany("INSERT INTO cards (note_id, lesson, chunk_id, kind, front, back, box, due, date) VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        con.commit()
+    return dict(added=len(rows))
+
+
 def cmd_study(req: dict):
     import study as ST
     con = DBM.connect(CACHE)
@@ -1915,6 +1976,9 @@ def cmd_study(req: dict):
         emit(type="card", data=ST.card(con, d, nid))
     elif op == "make_cards":
         emit(type="cards", **ST.make_cards(con, d, nid, int(req.get("limit", 40))))
+    elif op == "make_cards_ai":
+        emit(type="status", text="Model kartları yazıyor…")
+        emit(type="cards", **make_cards_ai(con, ST, req))
     elif op == "quiz":
         emit(type="quiz", items=ST.quiz(con, d, nid))
     elif op == "grade":

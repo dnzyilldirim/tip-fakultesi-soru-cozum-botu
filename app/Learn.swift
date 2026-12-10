@@ -44,6 +44,7 @@ extension AppState {
             let sp = sourcePayload
             req["source"] = sp["source"]; req["notebook"] = sp["notebook"]
         }
+        if op == "make_cards_ai" { req["participants"] = taskPayload(.index) }   // Gemini API yoksa/yoğunsa yedek (Hydrogen)
         req.merge(extra) { $1 }
         Backend.run(["study"], input: req, onEvent: onEvent)
     }
@@ -332,8 +333,11 @@ struct FlashcardsView: View {
 
     func generate() {
         busy = true; status = "Kartlar üretiliyor…"
-        state.study("make_cards", note: noteID) { e in
+        // Model varsa (Gemini API ya da bağlı bir model) model kartları; yoksa modelsiz
+        let ai = !state.availableProviders.isEmpty || FileManager.default.fileExists(atPath: GeminiKeyRow.url.path)
+        state.study(ai ? "make_cards_ai" : "make_cards", note: noteID, ["lesson": lesson]) { e in
             switch e["type"] as? String {
+            case "status": status = e["text"] as? String ?? status
             case "cards": status = "\(e["added"] as? Int ?? 0) yeni kart eklendi."
             case "error": status = "⚠️ " + (e["text"] as? String ?? "")
             case "done": busy = false; state.studyVersion += 1
