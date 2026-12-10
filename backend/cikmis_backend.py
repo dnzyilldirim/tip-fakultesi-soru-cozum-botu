@@ -1107,22 +1107,27 @@ def split_stem(text: str) -> tuple[str, str]:
     return parts[0], (parts[1] if len(parts) > 1 else "")
 
 
-def build_groups(con, donem: int, modul: int, same_t: float = 0.6, sim_t: float = 0.2) -> dict:
+def build_groups(con, donem: int, modul: int, same_t: float = 0.55, sim_t: float = 0.15, rare_frac: float = 0.03) -> dict:
     """Yıllar arası tekrar eden (ayni) ve benzer (benzer) soruları gruplar; model kullanmaz.
     ayni: kök+şık kelimeleri çok örtüşüyor (şıklar karışık da olsa). benzer: kök kelimeleri örtüşüyor ve aynı ders."""
     rows = DBM.rows(con, """SELECT q.id, q.text, q.text_hash, m.note_id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
                            WHERE q.donem=? AND q.modul=?""", (donem, modul))
+    # Toplu dosyalarda aynı soru çok kez geçer: kelime sıklığı (df) tekil metinler üzerinden sayılır
     full, stem = [], []
     for r in rows:
         st, opts = split_stem(r["text"])
         stem.append(set(toks(st)))
         full.append(set(toks(st)) | set(toks(opts)))
+    rep: dict[str, int] = {}
+    for i, r in enumerate(rows):
+        rep.setdefault(r["text_hash"] or f"_{i}", i)
+    uniq = sorted(rep.values())
     df: dict[str, int] = {}
-    for ts in full:
-        for w in ts:
+    for i in uniq:
+        for w in full[i]:
             df[w] = df.get(w, 0) + 1
     import math
-    n = max(1, len(rows))
+    n = max(1, len(uniq))
     idf = {w: math.log(n / c) for w, c in df.items()}
 
     def wj(a, b):   # idf ağırlıklı Jaccard
@@ -1140,10 +1145,16 @@ def build_groups(con, donem: int, modul: int, same_t: float = 0.6, sim_t: float 
         return i
     # Aday çiftler: ortak nadir kelime içerenler (hepsini karşılaştırmamak için)
     post: dict[str, list[int]] = {}
-    for i, ts in enumerate(full):
-        for w in ts:
-            if df[w] <= 12:
+    rare = max(12, int(n * rare_frac))
+    for i in uniq:
+        for w in full[i]:
+            if df[w] <= rare:
                 post.setdefault(w, []).append(i)
+    # Aynı metnin kopyaları doğrudan "ayni"
+    for i, r in enumerate(rows):
+        j = rep.get(r["text_hash"] or f"_{i}", i)
+        if j != i:
+            parent[find(parent, i)] = find(parent, j)
     seen = set()
     for lst in post.values():
         for a in range(len(lst)):
