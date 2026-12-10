@@ -1559,6 +1559,7 @@ def cmd_pipeline(req: dict):
     build_groups(con, donem, modul)
     try:
         cmd_fix_options({**req, "_inner": True})
+        cmd_model_keys({**req, "_inner": True})
     except Exception as e:  # noqa: BLE001
         log(f"şık bölme atlandı: {e}")
     emit(type="pipeline", asked=len(reps), old=old)
@@ -1604,6 +1605,57 @@ def cmd_fix_options(req: dict):
         con.commit()
         emit(type="index", stage="Şıklar ayrıştırılıyor", done=min(b + 20, len(rows)), total=len(rows))
     emit(type="fix_options", asked=len(rows), fixed=fixed)
+    if not req.get("_inner"):
+        emit(type="done")
+
+
+MODEL_KEYS = """Tıp fakültesi sınav soruları. Her sorunun doğru şıkkını tıp bilginle seç. Araç kullanma.
+Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
+<soru kimliği>: <harf>
+Emin olamıyorsan yine en olası şıkkı yaz.
+
+{items}"""
+
+
+def cmd_model_keys(req: dict):
+    """Anahtarı (PDF/özgün) ve 5 aşamalı çözümü olmayan sayım kümesi sorularına model cevabı (key_src='model').
+    Öncelik uygulamada: 5 aşamalı çözüm → PDF/özgün anahtar → model cevabı."""
+    import study as ST
+    donem, modul = int(req["donem"]), int(req["modul"])
+    pt = (req.get("participants") or [None])[0]
+    con = DBM.connect(CACHE)
+    try:
+        con.execute("ALTER TABLE questions ADD COLUMN key_src TEXT")
+    except Exception:  # noqa: BLE001
+        pass
+    rows = con.execute("""SELECT q.id, q.text, q.text_hash FROM questions q
+                          WHERE q.id IN (SELECT qid FROM solid WHERE donem=? AND modul=?) AND COALESCE(q.answer_key, '') = ''
+                            AND NOT EXISTS (SELECT 1 FROM solutions s WHERE s.qid = q.id AND COALESCE(s.answer, '') <> '')""",
+                       (donem, modul)).fetchall()
+    seen, uniq = set(), []
+    for r in rows:
+        if r[2] not in seen:
+            seen.add(r[2])
+            uniq.append(r)
+    got = 0
+    for b in range(0, len(uniq), 20):
+        part = uniq[b:b + 20]
+        keys = {f"S{i + 1}": r for i, r in enumerate(part)}
+        body = "\n\n".join(f"{k}: {' '.join((r[1] or '').split())[:1200]}" for k, r in keys.items())
+        try:
+            ans = rerank_call(pt, MODEL_KEYS.format(items=body))
+        except Exception as e:  # noqa: BLE001
+            log(f"model cevabı alınamadı: {e}")
+            continue
+        for m in re.finditer(r"(S\d+)\s*[:\-]\s*([A-Ea-e])\b", ans):
+            r = keys.get(m.group(1))
+            if r:
+                got += con.execute("""UPDATE questions SET answer_key=?, key_src='model'
+                                      WHERE COALESCE(answer_key, '') = '' AND (id=? OR text_hash=?)""",
+                                   (m.group(2).upper(), r[0], r[2])).rowcount
+        con.commit()
+        emit(type="index", stage="Model cevapları", done=min(b + 20, len(uniq)), total=len(uniq))
+    emit(type="model_keys", asked=len(uniq), set=got)
     if not req.get("_inner"):
         emit(type="done")
 
@@ -2101,10 +2153,10 @@ def main():
             cmd_download(args[0], args[1])
         elif cmd == "study":
             cmd_study(json.loads(sys.stdin.read()))
-        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes", "pipeline", "fix_options"):
+        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes", "pipeline", "fix_options", "model_keys"):
             req = json.loads(sys.stdin.read())
             {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,
-             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes, "pipeline": cmd_pipeline, "fix_options": cmd_fix_options}[cmd](req)
+             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes, "pipeline": cmd_pipeline, "fix_options": cmd_fix_options, "model_keys": cmd_model_keys}[cmd](req)
         else:
             raise SystemExit(f"bilinmeyen komut: {cmd}")
     except Exception as e:  # noqa: BLE001

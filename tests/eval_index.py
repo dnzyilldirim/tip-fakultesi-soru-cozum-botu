@@ -142,6 +142,7 @@ if __name__ == "__main__":
         ix = IX.DonemIndex(rows, k1=P["k1"], b=P["b"])
         g2 = [g for g in gold if g[4] in ("fixture", "etiket6") and g[3]]
         t1 = t8 = 0
+        sub = []
         vx = qv = None
         if "--hybrid" in sys.argv:   # Faz 2: BM25 + Gemini embedding (RRF)
             import embed as E  # noqa: E402
@@ -153,9 +154,16 @@ if __name__ == "__main__":
             ranked = ix.rank_notes(ix.chunk_scores(q), P["second_w"], q, P["title_w"], P["nb_w"])
             inmod = [x for x in ranked if ix.note_mod[x[1]] == gm]
             if vx and str(gi) in qv:
+                b1 = bool(inmod) and same_lesson(lesson_of[inmod[0][1]], gd)
+                b8 = any(same_lesson(lesson_of[x[1]], gd) for x in inmod[:6])
                 inmod = E.rrf(inmod, vx.rank_notes(qv[str(gi)], {gm}))
+                sub.append((b1, b8, bool(inmod) and same_lesson(lesson_of[inmod[0][1]], gd),
+                            any(same_lesson(lesson_of[x[1]], gd) for x in inmod[:6])))
             t1 += bool(inmod) and same_lesson(lesson_of[inmod[0][1]], gd)
             t8 += any(same_lesson(lesson_of[x[1]], gd) for x in inmod[:8])
+        if sub:
+            n = len(sub)
+            print(f"vektörlü {n} soru: BM25 top-1 {sum(x[0] for x in sub)} top-6 {sum(x[1] for x in sub)} · hibrit top-1 {sum(x[2] for x in sub)} top-6 {sum(x[3] for x in sub)}")
         print(f"üretim: ders top-1 {t1}/{len(g2)} (%{100*t1/max(1,len(g2)):.1f}) · top-8 {t8}/{len(g2)} (%{100*t8/max(1,len(g2)):.1f})")
         sys.exit()
     if "--quick" in sys.argv:

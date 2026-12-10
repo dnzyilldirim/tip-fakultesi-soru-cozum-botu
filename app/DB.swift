@@ -25,7 +25,8 @@ final class DB {
         for s in ["ALTER TABLE plan ADD COLUMN donem INTEGER", "ALTER TABLE plan ADD COLUMN modul INTEGER",
                   "ALTER TABLE attempts ADD COLUMN mode TEXT", "ALTER TABLE questions ADD COLUMN multi INTEGER",
                   "ALTER TABLE cards ADD COLUMN stab REAL", "ALTER TABLE cards ADD COLUMN diff REAL", "ALTER TABLE cards ADD COLUMN last REAL",
-                  "ALTER TABLE qreview ADD COLUMN stab REAL", "ALTER TABLE qreview ADD COLUMN diff REAL"] { sqlite3_exec(db, s, nil, nil, nil) }
+                  "ALTER TABLE qreview ADD COLUMN stab REAL", "ALTER TABLE qreview ADD COLUMN diff REAL",
+                  "ALTER TABLE questions ADD COLUMN key_src TEXT"] { sqlite3_exec(db, s, nil, nil, nil) }
         // Sütunlar eklendikten sonra şema (görünümler) bir kez daha: eski veritabanında ilk geçişte görünüm kurulamamış olabilir
         if let schema = try? String(contentsOfFile: schemaPath, encoding: .utf8) { sqlite3_exec(db, schema, nil, nil, nil) }
         migrateJSONSolutions()
@@ -90,6 +91,14 @@ final class DB {
         let cols = Self.solutionCols
         exec("INSERT OR REPLACE INTO solutions (\(cols.joined(separator: ","))) VALUES (\(cols.map { _ in "?" }.joined(separator: ",")))",
              cols.map { s[$0] })
+        // 5 aşamalı çözümün şıkkı anahtarı olmayan kopyalara da yayılır (okurken her zaman önce çözüm kullanılır; PDF anahtarı kayıtta kalır)
+        if let qid = s["qid"] as? String, let a = s["answer"] as? String, a.count == 1, "ABCDE".contains(a) {
+            exec("""
+                UPDATE questions SET answer_key = ?, key_src = 'cozum'
+                WHERE (COALESCE(answer_key, '') = '' OR key_src IN ('cozum', 'model'))
+                  AND (id = ? OR (text_hash IS NOT NULL AND text_hash = (SELECT text_hash FROM questions WHERE id = ?)))
+                """, [a, qid, qid])
+        }
     }
 
     func solution(_ qid: String) -> [String: Any]? {

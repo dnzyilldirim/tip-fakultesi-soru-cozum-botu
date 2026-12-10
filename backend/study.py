@@ -94,7 +94,7 @@ class Ctx:
             if h in seen:
                 continue
             seen.add(h)
-            out.append(dict(id=qid, uq=h, text=text or "", key=(key or sol or "").strip()[:1].upper(), year=yr, exam=en, q_index=qi, chunk=ci))
+            out.append(dict(id=qid, uq=h, text=text or "", key=((sol or "").strip() or (key or "")).strip()[:1].upper(), year=yr, exam=en, q_index=qi, chunk=ci))
         return out
 
     def _has_sol(self) -> bool:

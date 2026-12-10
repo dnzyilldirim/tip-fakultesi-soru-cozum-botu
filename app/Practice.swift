@@ -57,7 +57,7 @@ extension AppState {
     func practicePool(note: String? = nil) -> [PQ] {
         // Isı haritasıyla aynı küme (solid): son 4 yıl, final/büt ve derlemeler yok, aynı soru bir kez
         var sql = """
-            SELECT q.id, q.exam_id, q.exam_name, q.exam_year, q.q_index, q.text, q.answer_key, m.note_id, m.lesson,
+            SELECT q.id, q.exam_id, q.exam_name, q.exam_year, q.q_index, q.text, q.answer_key, q.key_src, m.note_id, m.lesson,
                    (SELECT s.answer FROM solutions s WHERE s.qid = q.id) AS sol, m.uq
             FROM solid m JOIN questions q ON q.id = m.qid
             WHERE m.donem = ? AND m.modul = ? AND length(q.text) > 30
@@ -74,9 +74,13 @@ extension AppState {
             if opts.count < 4, let id = r["id"] as? String, let fx = fixed[id] { (stem, opts) = fx }
             let k = (r["answer_key"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(1)).uppercased() }
             let s = (r["sol"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(1)).uppercased() }
+            // Öncelik (kullanıcı kararı): 5 aşamalı çözüm (NotebookLM dâhil) → PDF/özgün anahtar → model cevabı
+            let src = r["key_src"] as? String
+            let pick: (String, String)? = s != nil ? (s!, "çözüm")
+                : k != nil ? (k!, src == "model" ? "model cevabı" : src == "cozum" ? "çözüm" : "anahtar") : nil
             return PQ(id: id, examID: r["exam_id"] as? String ?? "", examName: r["exam_name"] as? String ?? "", year: r["exam_year"] as? String ?? "",
                       qIndex: r["q_index"] as? Int ?? 0, noteID: r["note_id"] as? String, lesson: r["lesson"] as? String ?? "",
-                      stem: stem, options: opts, key: k ?? s, keySource: k != nil ? "anahtar" : s != nil ? "çözüm" : "")
+                      stem: stem, options: opts, key: pick?.0, keySource: pick?.1 ?? "")
         }
     }
 

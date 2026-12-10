@@ -1,5 +1,5 @@
 """Cevap anahtarı içe aktarma: handoff/anahtar-sonuc.json ({exam_id: {"no": "C"} | null}) → questions.answer_key (key_src='pdf').
-  python tests/keys_io.py import     → anahtarları yazar; null sınavlar Gemini API ile çözülmek üzere listelenir
+  python tests/keys_io.py import     → anahtarları yazar; null sınavlar atlanır
 Dosyalar soru metni içermez ama handoff/ git'e girmez."""
 import json, sqlite3, sys
 from pathlib import Path
@@ -21,4 +21,4 @@ if sys.argv[1:] == ["import"]:
             if k in "ABCDE" and k:
                 n += con.execute("UPDATE questions SET answer_key=?, key_src='pdf' WHERE exam_id=? AND q_number=?", (k, eid, int(no))).rowcount
     con.commit()
-    print(f"{n} soruya anahtar yazıldı; anahtarsız sınav: {miss} (Gemini API ile çözülecek)")
+    print(f"{n} soruya anahtar yazıldı; anahtarsız sınav: {miss} (anahtar 5 aşamalı çözüm yapıldıkça dolar)")
