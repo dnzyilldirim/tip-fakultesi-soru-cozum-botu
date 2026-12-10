@@ -5,6 +5,8 @@
 - Güncel notlarda karşılığı olmayan modül soruları 2028 ders notlarından eşleniyor ("[2028] …" dersleri; M3'te +25 soru).
 - Eşleme Faz 1: çift token (6+8 harf), büyük harfli 3 harfli kısaltmalar, ders adı ağırlığı 2, kopya ve metinsiz (görsel) not ayıklama, modele 6–8 aday + not kesiti, belirsizlik eşiği 1,55. Modelsiz ders isabeti %69,1 → %72,9.
 - Eşleme Faz 2: Ayarlar → Hesaplar'a Gemini API anahtarı girilirse soru–ders eşlemesi BM25 + anlamsal arama (RRF) ile yapılır; anahtar yoksa Faz 1 aynen çalışır.
+- NotebookLM'de "D<dönem> M<modül>" adlı yeni defter açılınca o modül arka planda kendiliğinden derlenir (açılışta ve 30 dk'da bir bakılır); uygulamanın oluşturduğu defterler bu adla açılır.
+- Eşleme aday seçimi: önce Gemini API (gemini-3.5-flash, 503/429'da tekrar), olmazsa İndeksleme modeli (varsayılan Gemini 4 Hydrogen); adaylara ders alt başlıkları ve iki pasaj eklenir; tıbbi kısaltma açılımı.
 - Drive bağlanıp sorular indekslenince model aşamaları (ders seçimi, eski yıl notları, tekrar grupları) kendiliğinden çalışır; kartı olmayan ders açılınca kart kendiliğinden oluşur.
 - Ders kartı: örnek kartlardan çıkarılan biçim kuralları, kesin sayım satırı; modelin bulduğu yanlış eşlenmiş sorular otomatik doğru derse taşınıyor.
 

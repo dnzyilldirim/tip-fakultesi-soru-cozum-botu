@@ -324,7 +324,8 @@ def cmd_create(donem: int, modul: int):
     script = SYNC_DIR / "sync_module_to_notebooklm.py"
     emit(type="status", text=f"D{donem} M{modul} için Drive taranıyor…")
     env = dict(os.environ, NLM_SYNC_STATE_DIR=str(CACHE / "sync_state"))
-    p = subprocess.Popen([sys.executable, str(script), f"d{donem}", f"m{modul}", "--reuse-existing"],
+    p = subprocess.Popen([sys.executable, str(script), f"d{donem}", f"m{modul}", "--reuse-existing",
+                          "--title", f"D{donem} M{modul}"],   # otomatik derleme bu adla tanır
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=WORK, env=env)
     for line in p.stdout:
         line = line.strip()
@@ -338,6 +339,15 @@ def cmd_create(donem: int, modul: int):
     (CACHE / "notebooks.json").write_text(json.dumps(titles, ensure_ascii=False))
     emit(type="notebooks", data=sorted(titles))
     emit(type="done")
+
+
+def cmd_nbmodules():
+    """NotebookLM'de "D<dönem> M<modül>" adlı defterler → otomatik derlenecek modüller (taze liste, önbelleği de yeniler)."""
+    titles = {n.title.strip(): n.id for n in nlm().list_notebooks()}
+    (CACHE / "notebooks.json").write_text(json.dumps(titles, ensure_ascii=False))
+    mods = sorted({(int(m.group(1)), int(m.group(2))) for t in titles
+                   if (m := re.fullmatch(r"D\s*(\d)\s*M\s*(\d)", t.strip(), re.I))})
+    emit(type="nbmodules", data=[list(x) for x in mods])
 
 
 def cmd_reconnect(service: str):
@@ -979,10 +989,47 @@ def answer_from_expl(expl: str) -> str | None:
 CANDIDATES = """Tıp fakültesi sınav soruları ve her biri için ADAY DERS NOTLARI var. Her sorunun hangi adayın konusu olduğunu seç.
 Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için TAM OLARAK bir satır yaz, başka hiçbir şey yazma:
 <soru kimliği>: <aday numarası>
-Her adayın yanında o notun soruya en yakın pasajından bir kesit var. Yalnızca ders adı benzerliğine değil, kesitin sorudaki kavramı
-gerçekten içerip içermediğine bak. Adayların hiçbiri sorunun konusunu kapsamıyorsa mutlaka 0 yaz.
+Her adayın yanında dersin alt başlıkları ve soruya en yakın iki ipucu kesit var. Kesitler dersin yalnızca küçük parçalarıdır;
+kesitte tam cümle geçmese bile branş, alt başlıklar ve tıp bilginle sorunun hangi derse ait olduğunu seç.
+Yalnızca sorudaki ana konu/etken adayların HİÇBİRİNE ait değilse 0 yaz.
 
 {items}"""
+
+
+def rerank_call(pt: dict | None, prompt: str) -> str:
+    """Aday seçimi: Gemini API (gemini-3.5-flash, tekrar denemeli) varsa önce o; hata/yoğunlukta seçili katılımcıya (ör. Opus) düşer."""
+    if E.available():
+        try:
+            return E.generate(prompt)
+        except Exception as e:  # noqa: BLE001
+            log(f"Gemini API aday seçimi başarısız, yedek modele geçiliyor: {e}")
+    if not pt:
+        raise RuntimeError("aday seçimi için model yok")
+    return run_model(pt, prompt)
+
+
+_HEADS: dict[str, list[str]] = {}
+
+
+def note_heads(ix, nid: str, n: int = 8) -> list[str]:
+    """Notun alt başlıkları (ders rehberi): bölünmüş derslerde (Nematodlar 1/2) ayrımı kolaylaştırır."""
+    if nid not in _HEADS:
+        prof = E.profile("", [r["text"] for r in ix.rows if r["note_id"] == nid])
+        hs = prof.split("\nBaşlıklar: ", 1)[-1].split("\nÖzet:", 1)[0]
+        _HEADS[nid] = [h.strip() for h in hs.split(" | ") if h.strip()]
+    return _HEADS[nid][:n]
+
+
+def cand_text(ix, qw: dict, donem: int, nid: str, ci: int, lesson: str) -> str:
+    """Aday satırı: ders + alt başlıklar + en iyi 2 pasaj (her biri ~320 krk)."""
+    import indexer as IX
+    idxs = [i for i, r in enumerate(ix.rows) if r["note_id"] == nid]
+    sc = sorted(idxs, key=lambda i: -sum(qw.get(w, 0) * ix.idf.get(w, 0) for w in set(IX.toks(ix.rows[i]["text"] or ""))))
+    second = next((i for i in sc if i != ci), None)
+    ev = [evidence(ix, qw, ci, 320)] + ([evidence(ix, qw, second, 320)] if second is not None else [])
+    hs = note_heads(ix, nid)
+    return (f"D{donem} M{ix.note_mod[nid]} · {lesson}" + (f" | Başlıklar: {'; '.join(hs)}" if hs else "")
+            + " | Kesitler: " + " … ".join(f'"{e}"' for e in ev if e))
 
 
 def evidence(ix, qw: dict, ci: int, n: int = 200) -> str:
@@ -1006,7 +1053,7 @@ def pick_with_model(pt: dict, items: list[tuple[str, str, list[str]]], maxlen: i
         body = "\n\n".join(f"{k}: {' '.join(t.split())[:maxlen]}\n" + "\n".join(f"  {j + 1}) {c}" for j, c in enumerate(cands))
                             for k, (_, t, cands) in keys.items())
         try:
-            ans = run_model(pt, CANDIDATES.format(items=body))
+            ans = rerank_call(pt, CANDIDATES.format(items=body))
         except Exception as e:  # noqa: BLE001
             log(f"aday seçimi başarısız: {e}")
             continue
@@ -1165,7 +1212,7 @@ def cmd_index(req: dict):
         emit(type="done")
         return
     qrows = {r["id"]: r for r in DBM.rows(con, f"SELECT id, text, exam_name, text_hash FROM questions WHERE id IN ({','.join('?' * len(qs))})", qs)}
-    qvecs = query_vecs(con, {q: qrows[q]["text"] for q in qs}) if vx else {}
+    base_of: dict[str, tuple[list, set | None]] = {}   # Faz 2: belirsiz soruların BM25 listesi (sonradan RRF ile yeniden sıralanır)
 
     # 1) Modelsiz karar: modül (dönem sonu sınavlarında) + modül içindeki en iyi ders ve paragraf
     decided: dict[str, dict] = {}
@@ -1181,11 +1228,6 @@ def cmd_index(req: dict):
         for s_, nid, ci_ in ranked:
             mod_best.setdefault(ix.note_mod[nid], (s_, nid, ci_))
         inmod = [x for x in ranked if ix.note_mod[x[1]] == modul]
-        if vx and qid in qvecs and inmod:
-            # Faz 2: BM25 + anlamsal sıralama RRF ile birleşir; puan BM25'te kalır (marj: anlaşmazlık → modele sorulur)
-            bm = {nid: (s_, ci_) for s_, nid, ci_ in inmod}
-            fused = E.rrf(inmod, vx.rank_notes(qvecs[qid], {modul}))
-            inmod = [(bm.get(nid, (0.0, ci_))[0], nid, bm.get(nid, (0.0, ci_))[1]) for _, nid, ci_ in fused]
         if not ranked:
             decided[qid] = {"method": "disi" if multi else "yok"}
             continue
@@ -1217,9 +1259,10 @@ def cmd_index(req: dict):
         else:
             decided[qid] = {"method": "yok"}
             continue
+        if vx:
+            base_of[qid] = (ranked, None) if len(cands) == 8 else (inmod, {modul})
         ask_opts[qid] = [(nid, ci_) for _, nid, ci_ in cands]
-        ask.append((qid, text, [f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]} | Kesit: \"{evidence(ix, qw, ci_)}\""
-                                for _, nid, ci_ in cands]))
+        ask.append((qid, text, [cand_text(ix, qw, donem, nid, ci_, lesson_of[nid]) for _, nid, ci_ in cands]))
         ask_margin[qid] = (mod_margin if multi else lmargin, multi)
         # model yoksa ilk aday geçerli
         s_, nid, ci_ = cands[0]
@@ -1228,6 +1271,25 @@ def cmd_index(req: dict):
                         {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": s_, "margin": lmargin})
         if (i + 1) % 50 == 0 or i + 1 == len(qs):
             emit(type="index", stage="Sorular notlarla eşleniyor", done=i + 1, total=len(qs))
+
+    # Faz 2: belirsiz sorularda adaylar BM25 + ders profili embedding (RRF) ile yeniden seçilir
+    if vx and base_of:
+        emit(type="index", stage="Belirsiz sorular anlamsal aranıyor", done=0, total=len(base_of))
+        qv = query_vecs(con, {q: qrows[q]["text"] for q in base_of})
+        for i_, (qid, (base, mods)) in enumerate(base_of.items()):
+            if qid not in qv:
+                continue
+            fused = E.rrf(base, vx.rank_notes(qv[qid], mods))[:len(ask_opts[qid])]
+            ask_opts[qid] = [(nid, ci_) for _, nid, ci_ in fused]
+            qw = ix.query_weights(qrows[qid]["text"], IX_PARAMS["opt_w"])
+            for k_, it in enumerate(ask):
+                if it[0] == qid:
+                    ask[k_] = (qid, it[1], [cand_text(ix, qw, donem, nid, ci_, lesson_of[nid]) for _, nid, ci_ in fused])
+                    break
+            nid, ci_ = fused[0][1], fused[0][2]
+            if ix.note_mod[nid] == modul:
+                decided[qid] = {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": decided[qid].get("score", 0.0),
+                                "margin": decided[qid].get("margin", 0.0)}
 
     # 2) Yalnızca belirsizler modele (aday listesiyle, kısa); aynı soru bir kez
     pt = (req.get("participants") or [None])[0]
@@ -1895,6 +1957,8 @@ def main():
             cmd_check()
         elif cmd == "reconnect":
             cmd_reconnect(args[0])
+        elif cmd == "nbmodules":
+            cmd_nbmodules()
         elif cmd == "modules":
             cmd_modules(int(args[0]))
         elif cmd == "exams":

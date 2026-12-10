@@ -26,6 +26,20 @@ def norm(text: str) -> str:
     return "".join(c for c in t if not unicodedata.combining(c))
 
 
+import os as _os
+EXPAND_W = float(_os.environ.get("IX_EXPAND", "0.5"))
+ABBR = {k: v for k, v in (x.split("=") for x in """kbh=kronik böbrek hastalığı|abh=akut böbrek hasarı|kkka=kırım kongo kanamalı ateşi|koah=kronik obstrüktif akciğer hastalığı
+kah=koroner arter hastalığı|ky=kalp yetmezliği|af=atriyal fibrilasyon|mi=miyokard infarktüsü|ht=hipertansiyon|dm=diyabet mellitus
+sle=sistemik lupus eritematozus|fmf=ailevi akdeniz ateşi|gerd=gastroözofageal reflü|gorh=gastroözofageal reflü|hiv=insan immün yetmezlik virüsü retrovirüs
+hsv=herpes simpleks virüs|vzv=varisella zoster virüs|gfr=glomerüler filtrasyon hızı|tsh=tiroid stimülan hormon|adh=antidiüretik hormon
+ppi=proton pompa inhibitörü|ibs=irritabl barsak sendromu|bos=beyin omurilik sıvısı|psa=prostat spesifik antijen|bph=benign prostat hiperplazisi
+men=multipl endokrin neoplazi|kok=kombine oral kontraseptif|ekg=elektrokardiyografi|eko=ekokardiyografi|hbv=hepatit b virüsü|hcv=hepatit c virüsü
+tb=tüberküloz|ards=akut solunum sıkıntısı sendromu|dvt=derin ven trombozu|pte=pulmoner tromboemboli|ace=anjiyotensin dönüştürücü enzim
+arb=anjiyotensin reseptör blokeri|nsaid=nonsteroid antiinflamatuvar|cmv=sitomegalovirüs|ebv=epstein barr virüsü|hpv=insan papilloma virüsü
+rsv=respiratuvar sinsityal virüs|sars=koronavirüs|ige=immünoglobulin e|crp=c reaktif protein|ldl=düşük dansiteli lipoprotein|hdl=yüksek dansiteli lipoprotein
+vsd=ventriküler septal defekt|asd=atriyal septal defekt|pda=patent duktus arteriyozus|mr=mitral yetmezlik|ms=mitral stenoz|as=aort stenozu""".replace("\n", "|").split("|"))}
+
+
 def toks(text: str) -> list[str]:
     """4+ harfli kelimelerin ilk 6 harfi (Türkçe ekleri kabaca atar); sayılı terimler (ör. 'il-6', 'b12') korunur."""
     out = []
@@ -149,6 +163,11 @@ class DonemIndex:
             q[w] = 1.0
         for w in toks(opts):
             q.setdefault(w, opt_w)
+        # Tıbbi kısaltma açılımı: notta açık adı geçen konuyu yakalar (açılım kelimeleri yarım ağırlık)
+        if EXPAND_W:
+            for ab in re.findall(r"\b[A-ZÇĞİÖŞÜ]{2,5}\b", text or ""):
+                for w in toks(ABBR.get(norm(ab), "")):
+                    q.setdefault(w, EXPAND_W)
         return q
 
     def chunk_scores(self, q: dict[str, float]) -> dict[int, float]:

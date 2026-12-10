@@ -129,6 +129,7 @@ final class AppState: ObservableObject {
     }
     @Published var geminiModels: [GeminiModel] = [
         GeminiModel(id: "gemini-4-neon", title: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"]),
+        GeminiModel(id: "gemini-4-hydrogen", title: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"]),
         GeminiModel(id: "gemini-4-carbon", title: "Gemini 4 Carbon", efforts: ["low", "medium", "high"]),
         GeminiModel(id: "gemini-pro-orchestrator-neon", title: "Orchestrator (Neon)", efforts: [])
     ]
@@ -155,7 +156,7 @@ final class AppState: ObservableObject {
         }
         var fallback: Participant {
             switch self {
-            case .index: return Participant(provider: "gemini", model: "gemini-4-neon", effort: "low", enabled: true)
+            case .index: return Participant(provider: "gemini", model: "gemini-4-hydrogen", effort: "low", enabled: true)
             case .conflict: return Participant(provider: "gemini", model: "gemini-pro-orchestrator-neon", effort: "medium", enabled: true)
             default: return Participant(provider: "gemini", model: "gemini-4-neon", effort: "low", enabled: true)
             }
@@ -187,7 +188,16 @@ final class AppState: ObservableObject {
 
     /// Bir kerelik: yeni varsayılan yönlendirme (çözüm Gemini 4 Neon low, Claude kapalı)
     @AppStorage("routingV1") private var routingV1 = false
+    @AppStorage("routingV2") private var routingV2 = false
     private func applyRoutingDefaults() {
+        // V2: eşleme/indeksleme yedek modeli Hydrogen (Neon'dan az token); Gemini API anahtarı varsa önce o kullanılır
+        if !routingV2 {
+            routingV2 = true
+            let cur = taskModel(.index)
+            if cur.provider == "gemini" && cur.model == "gemini-4-neon" {
+                setTaskModel(.index, Participant(provider: "gemini", model: "gemini-4-hydrogen", effort: "low", enabled: true))
+            }
+        }
         guard !routingV1 else { return }
         routingV1 = true
         tekilProvider = "gemini"; tekilGeminiModel = "gemini-4-neon"; tekilEffort = "low"; birlikteMain = "gemini"
@@ -278,7 +288,7 @@ final class AppState: ObservableObject {
         return u
     }()
 
-    init() { applyRoutingDefaults(); loadSolvedIndex() }
+    init() { applyRoutingDefaults(); loadSolvedIndex(); startAutoCompile() }
 
     // MARK: - Sekmeler
 
@@ -548,16 +558,18 @@ final class AppState: ObservableObject {
     @Published var indexVersion = 0
 
     /// mapped: işlenmiş (eşli + modül dışı), outside: Final/Büt'teki başka modül soruları
-    func indexStats() -> (questions: Int, mapped: Int, outside: Int) {
+    func indexStats() -> (questions: Int, mapped: Int, outside: Int) { indexStats(donem, modul) }
+    func indexStats(_ d: Int, _ m: Int) -> (questions: Int, mapped: Int, outside: Int) {
         let r = DB.shared.query("""
             SELECT COUNT(*) AS q, COUNT(m.qid) AS m, SUM(CASE WHEN m.method IN ('disi', 'yok') THEN 1 ELSE 0 END) AS o
             FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem = ? AND q.modul = ? AND COALESCE(q.multi, 0) = 0
-            """, [donem, modul]).first ?? [:]
+            """, [d, m]).first ?? [:]
         return (r["q"] as? Int ?? 0, r["m"] as? Int ?? 0, r["o"] as? Int ?? 0)
     }
 
     /// Aynı sınavın "işaretli" kopyası varsa yalnızca birini al (soru sayıları şişmesin)
-    private func indexableExams() -> [ExamFile] {
+    private func indexableExams() -> [ExamFile] { Self.indexable(exams) }
+    static func indexable(_ exams: [ExamFile]) -> [ExamFile] {
         func base(_ n: String) -> String {
             n.lowercased().replacingOccurrences(of: "işaretli", with: "").replacingOccurrences(of: "isaretli", with: "")
                 .replacingOccurrences(of: ".pdf", with: "").trimmingCharacters(in: .whitespaces)
@@ -607,26 +619,79 @@ final class AppState: ObservableObject {
     /// force: daha önce ayrıştırılmış sınavları da yeniden ayrıştır ("Yenile")
     func indexModule(force: Bool = false) {
         guard !indexing, connections[.drive] == .ok, !exams.isEmpty else { return }
-        indexing = true
         let d = donem, m = modul
+        if bgCompiling.map({ $0 == [d, m] }) == true { return }   // arka planda zaten derleniyor
+        indexing = true
+        Task { @MainActor in
+            await self.compileModule(d: d, m: m, exams: self.exams, force: force, live: { self.donem == d && self.modul == m })
+            self.indexing = false
+            self.indexVersion += 1
+        }
+    }
+
+    // MARK: Otomatik derleme (arka plan)
+    /// NotebookLM'de "D<d> M<m>" defteri olan ve hiç derlenmemiş modüller sırayla arka planda derlenir. Açılışta ve 30 dk'da bir bakılır.
+    @Published var bgCompiling: [Int]?
+    @Published var bgStatus = ""
+    private var autoStarted = false
+
+    func startAutoCompile() {
+        guard !autoStarted, !Self.isolated else { return }
+        autoStarted = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 90_000_000_000)   // açılıştaki işler (kontrol, sınav listesi, açık modül) önce
+            while true {
+                await self.autoCompileScan()
+                try? await Task.sleep(nanoseconds: 1_800_000_000_000)
+            }
+        }
+    }
+
+    func autoCompileScan() async {
+        guard connections[.drive] == .ok, connections[.notebooklm] == .ok, bgCompiling == nil else { return }
+        var mods: [[Int]] = []
+        await runBackend(["nbmodules"], input: [:]) { e in
+            if e["type"] as? String == "nbmodules" { mods = e["data"] as? [[Int]] ?? [] }
+        }
+        for dm in mods where dm.count == 2 && meta("pipeline_v1_\(dm[0])_\(dm[1])") == nil {
+            let (d, m) = (dm[0], dm[1])
+            if indexing && donem == d && modul == m { continue }   // açık modül kendi indekslemesini yapıyor
+            var list: [ExamFile] = []
+            bgCompiling = [d, m]; bgStatus = "D\(d) M\(m) arka planda derleniyor…"
+            await runBackend(["exams", "\(d)", "\(m)"], input: [:]) { e in
+                if e["type"] as? String == "exams" {
+                    list = (e["data"] as? [[String: Any]] ?? []).compactMap {
+                        guard let id = $0["id"] as? String, let n = $0["name"] as? String, let y = $0["year"] as? String else { return nil }
+                        return ExamFile(id: id, name: n, year: y)
+                    }
+                }
+            }
+            if !list.isEmpty { await compileModule(d: d, m: m, exams: list, live: { false }) }
+            bgCompiling = nil; bgStatus = ""
+            studyVersion += 1; indexVersion += 1
+        }
+    }
+
+    /// Bir modülü baştan sona derler: sınavları ayrıştır → indeksle → model aşamaları. Açık modül için de arka plan için de kullanılır;
+    /// live() false iken durum satırına yazmaz.
+    func compileModule(d: Int, m: Int, exams: [ExamFile], force: Bool = false, live: @escaping () -> Bool) async {
         let done0 = Set(DB.shared.query("SELECT DISTINCT exam_id FROM questions WHERE donem = ? AND modul = ?", [d, m])
             .compactMap { $0["exam_id"] as? String })
         // Eski yıllar dışarıda; küçük dosyalar önce, büyük toplu (çoğu taranmış) dosyalar en sonda
-        let list = indexableExams()
+        let list = Self.indexable(exams)
             .filter { f in (Int(f.year) ?? 9999) >= Self.minYear && (Self.yearOf(f.name).map { $0 >= Self.minYear } ?? true) }
             .filter { force || !done0.contains($0.id) }
             .sorted { (Self.examRank($0), $0.name) < (Self.examRank($1), $1.name) }
-        let live = { self.donem == d && self.modul == m }
-        let st = indexStats()
+        let st = indexStats(d, m)
         // İndeksleyici sürümü değiştiyse (ör. v2: eşleme şeması/modül dışı) eşlemeler baştan kurulur
         let stale = st.questions > 0 && DB.shared.query("SELECT 1 FROM meta WHERE k = ?", ["index_v7_\(d)_\(m)"]).isEmpty
         let force = force || stale
-        if list.isEmpty && st.mapped >= st.questions && !force && meta("pipeline_v1_\(d)_\(m)") == "\(st.questions)" { indexing = false; return }
-        Task { @MainActor in
+        if list.isEmpty && st.mapped >= st.questions && !force && meta("pipeline_v1_\(d)_\(m)") == "\(st.questions)" { return }
+        do {
             var done = 0, failed: String?
             if st.mapped < st.questions || force {
                 // Yarıda kalmış eşlemeleri tamamla ("Yenile"de hepsini tazele)
-                self.indexStatus = "Eşlemeler tamamlanıyor…"
+                if live() { self.indexStatus = "Eşlemeler tamamlanıyor…" }
                 await self.runBackend(["index"], input: ["donem": d, "modul": m, "exams": [], "remap": force ? (stale ? "keep_model" : "all") : "missing",
                                                          "modules": self.modules(for: d), "participants": self.taskPayload(.index)]) { e in
                     if live(), e["type"] as? String == "index" {
@@ -674,10 +739,10 @@ final class AppState: ObservableObject {
                 if failed != nil { break }
             }
             // Model aşamaları (ders seçimi, eski yıl notları, tekrar grupları): soru sayısı değiştiyse bir kez
-            let sig = "\(self.indexStats().questions)"
+            let sig = "\(self.indexStats(d, m).questions)"
             let key = "pipeline_v1_\(d)_\(m)"
-            if failed == nil, live(), self.meta(key) != sig, !self.availableProviders.isEmpty {
-                self.indexStatus = "Dersler modelle eşleniyor…"
+            if failed == nil, self.meta(key) != sig, !self.availableProviders.isEmpty {
+                if live() { self.indexStatus = "Dersler modelle eşleniyor…" }
                 var ok = false
                 await self.runBackend(["pipeline"], input: ["donem": d, "modul": m, "participants": self.taskPayload(.index)]) { e in
                     switch e["type"] as? String {
@@ -688,9 +753,7 @@ final class AppState: ObservableObject {
                 }
                 if ok { self.setMeta(key, sig); self.studyVersion += 1 }
             }
-            self.indexing = false
-            self.indexStatus = failed.map { "İndeksleme hatası: \($0)" } ?? ""
-            self.indexVersion += 1
+            if live() { self.indexStatus = failed.map { "İndeksleme hatası: \($0)" } ?? "" }
         }
     }
 

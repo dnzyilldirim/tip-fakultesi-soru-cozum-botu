@@ -94,8 +94,9 @@ struct IndexRow: View {
         let st = state.indexStats()
         let _ = state.indexVersion
         HStack(spacing: 5) {
-            if state.indexing { ProgressView().controlSize(.mini) }
+            if state.indexing || state.bgCompiling != nil { ProgressView().controlSize(.mini) }
             Text(state.indexing ? state.indexStatus
+                 : !state.bgStatus.isEmpty ? state.bgStatus
                  : !state.indexStatus.isEmpty ? state.indexStatus
                  : st.questions == 0 ? "İndeks yok"
                  : "İndeks: \(st.mapped - st.outside) soru notla eşli" + (st.outside > 0 ? " · \(st.outside) başka modülün" : "") + (st.mapped < st.questions ? " · \(st.questions - st.mapped) bekliyor" : ""))
