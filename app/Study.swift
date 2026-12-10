@@ -169,6 +169,9 @@ struct LessonPane: View {
             }
             .id("\(noteID)-\(state.learnTab)")
         }
+        // Son işlemler: hangi derste hangi sekmede kalındı (giriş ekranı ve Çalışma'ya dönüş için)
+        .onAppear { state.logLesson(noteID, lesson: name) }
+        .onChange(of: state.learnTab) { _, _ in state.logLesson(noteID, lesson: name) }
     }
 }
 

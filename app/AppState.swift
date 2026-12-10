@@ -439,6 +439,39 @@ final class AppState: ObservableObject {
         let label, examName, examID, examYear, lesson: String
         let qIndex, donem, modul: Int
         let date: Date
+        var noteID: String? = nil   // doluysa ders işlemi (not/kart/…); boşsa çözülen soru
+        var tab: Int = 1
+    }
+
+    // MARK: Son işlemler (ders sekmesi) — giriş ekranı ve Çalışma'ya dönüşte kaldığı yerden devam
+    func logLesson(_ noteID: String, lesson: String) {
+        DB.shared.exec("CREATE TABLE IF NOT EXISTS activity (note_id TEXT PRIMARY KEY, lesson TEXT, tab INTEGER, donem INTEGER, modul INTEGER, date REAL)")
+        DB.shared.exec("INSERT OR REPLACE INTO activity VALUES (?,?,?,?,?,?)", [noteID, lesson, learnTab, donem, modul, Date().timeIntervalSince1970])
+    }
+
+    func lastLesson() -> (String, Int)? {
+        DB.shared.exec("CREATE TABLE IF NOT EXISTS activity (note_id TEXT PRIMARY KEY, lesson TEXT, tab INTEGER, donem INTEGER, modul INTEGER, date REAL)")
+        guard let r = DB.shared.query("SELECT note_id, tab FROM activity WHERE donem = ? AND modul = ? ORDER BY date DESC LIMIT 1", [donem, modul]).first,
+              let n = r["note_id"] as? String else { return nil }
+        return (n, r["tab"] as? Int ?? 1)
+    }
+
+    /// Çalışma'ya geçiş: en son çalışılan ders ve sekmesi açılır (yoksa Bugün)
+    func enterStudy() {
+        if let (n, t) = lastLesson() { learnNote = n; learnTab = t; section = .ogren }
+        else if learnNote != nil { section = .ogren }
+        else { section = .calis }
+    }
+
+    /// Son işlemler: çözülen sorular + çalışılan dersler (en yeni önce)
+    func recentActivity(limit: Int = 6) -> [RecentItem] {
+        DB.shared.exec("CREATE TABLE IF NOT EXISTS activity (note_id TEXT PRIMARY KEY, lesson TEXT, tab INTEGER, donem INTEGER, modul INTEGER, date REAL)")
+        let lessons = DB.shared.query("SELECT * FROM activity ORDER BY date DESC LIMIT ?", [limit]).map { j in
+            RecentItem(id: "l:" + (j["note_id"] as? String ?? ""), label: "", examName: "", examID: "", examYear: "",
+                       lesson: j["lesson"] as? String ?? "", qIndex: 0, donem: j["donem"] as? Int ?? donem, modul: j["modul"] as? Int ?? modul,
+                       date: Date(timeIntervalSince1970: j["date"] as? Double ?? 0), noteID: j["note_id"] as? String, tab: j["tab"] as? Int ?? 1)
+        }
+        return Array((recentSolved(limit: limit) + lessons).sorted { $0.date > $1.date }.prefix(limit))
     }
 
     /// Son çözülen sorular (önbellekteki kayıtlardan, en yeni önce)
@@ -453,6 +486,10 @@ final class AppState: ObservableObject {
 
     func openRecent(_ r: RecentItem) {
         if r.donem != donem || r.modul != modul { donem = r.donem; modul = r.modul; moduleChanged() }
+        if let n = r.noteID {   // ders işlemi: kalınan sekmeyle aç (not → Not, kart → Ders kartı …)
+            learnNote = n; learnTab = r.tab; section = .ogren; showWelcome = false
+            return
+        }
         selectedYear = r.examYear
         openExam(ExamFile(id: r.examID, name: r.examName, year: r.examYear))
         guard let tab = activeTabID else { return }

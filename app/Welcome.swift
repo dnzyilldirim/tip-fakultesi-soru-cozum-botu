@@ -44,7 +44,7 @@ struct WelcomeView: View {
         }
         .sheet(isPresented: $showHowTo) { HowToView() }
         .onAppear {
-            recent = state.recentSolved()
+            recent = state.recentActivity()
             withAnimation(.easeOut(duration: 0.7).delay(0.15)) { appeared = true }
             withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { pulse = true }
         }
@@ -215,16 +215,24 @@ struct WelcomeView: View {
             }
             .padding(.bottom, 4)
             if recent.isEmpty {
-                Text("Henüz çözülmüş soru yok.").font(.callout).foregroundStyle(.tertiary)
+                Text("Henüz işlem yok.").font(.callout).foregroundStyle(.tertiary)
+            } else {
+                Text("Son işlemler").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             ForEach(recent) { r in
                 Button { state.openRecent(r) } label: {
                     HStack(spacing: 8) {
+                        Image(systemName: r.noteID != nil ? "book" : "checkmark.circle").font(.caption).foregroundStyle(.secondary).frame(width: 14)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("\(r.label) · \(r.examName.replacingOccurrences(of: ".pdf", with: ""))")
-                                .font(.callout).lineLimit(1)
-                            if !r.lesson.isEmpty {
-                                Text(r.lesson).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            if r.noteID != nil {
+                                Text(AppState.shortLesson(r.lesson)).font(.callout).lineLimit(1)
+                                Text("\((LearnTab(rawValue: r.tab) ?? .card).title) · D\(r.donem) M\(r.modul)").font(.caption2).foregroundStyle(.secondary)
+                            } else {
+                                Text("\(r.label) · \(r.examName.replacingOccurrences(of: ".pdf", with: ""))")
+                                    .font(.callout).lineLimit(1)
+                                if !r.lesson.isEmpty {
+                                    Text(r.lesson).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }
                         }
                         Spacer()

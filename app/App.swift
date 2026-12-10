@@ -49,9 +49,7 @@ struct ContentView: View {
         .onAppear {
             guard !started else { return }
             started = true
-            if UserDefaults.standard.object(forKey: "openToday") as? Bool ?? true, state.hasTodayPlan() {
-                state.calisTab = CalisTab.today.rawValue; state.section = .calis
-            }
+            state.section = .cozum   // açılış her zaman Çözüm'den (kullanıcı isteği)
             // Test için: open --args -startSection ders (argüman alanı kalıcı değildir)
             if let s = UserDefaults.standard.string(forKey: "startSection"), let sec = AppSection(rawValue: s) { state.section = sec }
             state.checkConnections()
@@ -84,7 +82,7 @@ struct SectionBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Picker("", selection: Binding(get: { state.section == .cozum ? 0 : 1 },
-                                          set: { state.section = $0 == 0 ? .cozum : (state.learnNote != nil && state.section == .ogren ? .ogren : .calis) })) {
+                                          set: { if $0 == 0 { state.section = .cozum } else { state.enterStudy() } })) {
                 Label("Çözüm", systemImage: "text.book.closed").tag(0)
                 Label("Çalışma", systemImage: "graduationcap").tag(1)
             }
