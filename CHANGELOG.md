@@ -2,6 +2,9 @@
 
 ## Yayınlanmamış
 
+### Görsel kart ve sesli özet
+- Ders notu sayfasında etiketlerin üstüne kutu çizerek görsel kapatma kartı; ders kartını Türkçe sesle dinleme.
+
 ### Soru çalışması
 - Yeni "Soru çalışması" sekmesi: önce kendin çöz (şık seç, isteğe bağlı süre, A–E tuşları), hata türü, tekrar kutusu (Leitner), ders payına göre süreli deneme sınavı, istatistik (başarı, en zayıf dersler, son 14 gün). Plan zayıf dersleri öne alır.
 

@@ -1,6 +1,34 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import AVFoundation
+
+/// Sesli özet (28): macOS'un yerleşik Türkçe sesiyle, model ve ağ gerekmez
+final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    static let shared = Speaker()
+    private let synth = AVSpeechSynthesizer()
+    @Published var speaking = false
+    override init() { super.init(); synth.delegate = self }
+    func toggle(_ text: String) {
+        if synth.isSpeaking { synth.stopSpeaking(at: .immediate); speaking = false; return }
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: "tr-TR")
+        u.rate = Float(UserDefaults.standard.object(forKey: "speechRate") as? Double ?? 0.5)
+        synth.speak(u); speaking = true
+    }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { DispatchQueue.main.async { self.speaking = false } }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { DispatchQueue.main.async { self.speaking = false } }
+
+    /// Markdown işaretlerini ve tabloları sesli okumaya uygun düz metne çevirir
+    static func plain(_ md: String) -> String {
+        md.split(separator: "\n").compactMap { l -> String? in
+            let t = l.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("|---") || t.hasPrefix("| ---") || t.isEmpty { return nil }
+            return t.replacingOccurrences(of: #"[#*_`>|$\\]"#, with: " ", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        }.joined(separator: ". ")
+    }
+}
 
 // MARK: - Ders öğrenme sekmesi (19 ders kartı, 20 bilgi kartı, 22 Beni sına, 23 Okurken sor, 24 bağlantılar)
 // Modelsiz hesaplar backend/study.py'de; model yalnızca "Model ile…" düğmelerinde (görev modeli: özet).
@@ -49,8 +77,9 @@ struct LearnView: View {
                     Text("Beni sına").tag(2)
                     Text("Okurken sor").tag(3)
                     Text("Bağlantılar").tag(4)
+                    Text("Görsel kart").tag(5)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 620).padding(8)
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 720).padding(8)
                 Divider()
                 if let n = state.learnNote ?? lessons.first?.id {
                     let name = lessons.first { $0.id == n }?.lesson ?? ""
@@ -60,7 +89,8 @@ struct LearnView: View {
                         case 1: FlashcardsView(noteID: n, lesson: name)
                         case 2: QuizView(noteID: n, lesson: name)
                         case 3: ReadAskView(noteID: n, lesson: name)
-                        default: LinksView(noteID: n)
+                        case 4: LinksView(noteID: n)
+                        default: OcclusionEditor(noteID: n, lesson: name)
                         }
                     }.id("\(n)-\(state.learnTab)")
                 } else { Spacer() }
@@ -100,6 +130,21 @@ struct LessonCardView: View {
     @State private var card: [String: Any]?
     @State private var ai: String?
     @State private var aiRunning = false
+    @ObservedObject private var speaker = Speaker.shared
+
+    /// Sesli okuma metni: model kartı varsa o, yoksa modelsiz kartın hedefleri + en çok çıkan noktalar + kısaltmalar
+    func spoken() -> String {
+        if let ai { return Speaker.plain(ai) }
+        guard let c = card else { return "" }
+        var parts = ["\(lesson)."]
+        let obj = (c["objectives"] as? [String]).flatMap { $0.isEmpty ? nil : $0 } ?? (c["headings"] as? [String] ?? [])
+        if !obj.isEmpty { parts.append("Konular: " + obj.prefix(8).joined(separator: ". ")) }
+        let top = c["top"] as? [[String: Any]] ?? []
+        for (i, t) in top.enumerated() { parts.append("En çok çıkan \(i + 1). nokta, \(t["count"] as? Int ?? 0) soru: \(t["text"] as? String ?? "")") }
+        let ab = c["abbreviations"] as? [[String: String]] ?? []
+        if !ab.isEmpty { parts.append("Kısaltmalar: " + ab.prefix(10).map { "\($0["abbr"] ?? ""), \($0["long"] ?? "")" }.joined(separator: ". ")) }
+        return parts.joined(separator: " ")
+    }
 
     var body: some View {
         ScrollView {
@@ -108,6 +153,9 @@ struct LessonCardView: View {
                     Text(lesson).font(.title3.weight(.semibold)).lineLimit(2)
                     Spacer()
                     Button { state.openHeatmap(noteID: noteID); state.openNoteWithHeat(noteID, lesson: lesson, page: nil) } label: { Label("Notu aç", systemImage: "doc.richtext") }
+                    Button { Speaker.shared.toggle(spoken()) } label: {
+                        Label(speaker.speaking ? "Durdur" : "Sesli dinle", systemImage: speaker.speaking ? "stop.fill" : "speaker.wave.2")
+                    }.disabled(card == nil).help("Kartı Türkçe sesle okur (model kullanmaz). Hız: Ayarlar'daki konuşma hızı.")
                     Button { runAI() } label: { Label(ai == nil ? "Model ile tam kart" : "Modelle yenile", systemImage: "sparkles") }
                         .disabled(aiRunning).help("Karşılaştırma tablosu ve tuzak şıklar için model (görev modeli: özet). Bir kez üretilir, kaydedilir.")
                     if aiRunning { ProgressView().controlSize(.small) }
@@ -121,6 +169,7 @@ struct LessonCardView: View {
             }
             .padding(16).frame(maxWidth: 900, alignment: .leading)
         }
+        .onDisappear { if speaker.speaking { Speaker.shared.toggle("") } }
         .onAppear {
             ai = state.meta("cardai_\(noteID)")
             state.study("card", note: noteID) { e in if e["type"] as? String == "card" { card = e["data"] as? [String: Any] } }
@@ -198,20 +247,21 @@ private struct TopPoint: View {
 
 // MARK: 20 Bilgi kartları (Leitner + Anki)
 
-struct Flashcard: Identifiable { let id: Int; let front: String; let back: String; let lesson: String; var box: Int; let due: Double }
+struct Flashcard: Identifiable { let id: Int; let front: String; let back: String; let lesson: String; var box: Int; let due: Double; var kind = "cloze" }
 
 extension AppState {
     static let leitnerDays: [Double] = [0, 1, 2, 4, 8, 16, 30]   // kutu → gün
 
     func cards(note: String?, dueOnly: Bool) -> [Flashcard] {
-        var sql = "SELECT c.id, c.front, c.back, c.lesson, c.box, c.due FROM cards c"
+        var sql = "SELECT c.id, c.front, c.back, c.lesson, c.box, c.due, c.kind FROM cards c"
         var args: [Any?] = []
         if let n = note { sql += " WHERE c.note_id = ?"; args.append(n) }
         else { sql += " WHERE c.note_id IN (SELECT DISTINCT note_id FROM chunks WHERE donem = ? AND modul = ?)"; args += [donem, modul] }
         if dueOnly { sql += " AND (c.due IS NULL OR c.due <= ?)"; args.append(Date().timeIntervalSince1970) }
         return DB.shared.query(sql + " ORDER BY c.due, c.id", args).map {
             Flashcard(id: $0["id"] as? Int ?? 0, front: $0["front"] as? String ?? "", back: $0["back"] as? String ?? "",
-                      lesson: $0["lesson"] as? String ?? "", box: $0["box"] as? Int ?? 1, due: $0["due"] as? Double ?? 0)
+                      lesson: $0["lesson"] as? String ?? "", box: $0["box"] as? Int ?? 1, due: $0["due"] as? Double ?? 0,
+                      kind: $0["kind"] as? String ?? "cloze")
         }
     }
 
@@ -231,7 +281,7 @@ extension AppState {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let clean = { (s: String) in s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") }
         var out = "#separator:tab\n#html:false\n#notetype:Cloze\n#tags column:3\n"
-        for c in list {
+        for c in list where c.kind == "cloze" {
             let text = clean(c.front).replacingOccurrences(of: "_____", with: "{{c1::\(clean(c.back))}}")
             out += "\(text)\t\(clean(c.lesson))\tD\(donem)M\(modul)\n"
         }
@@ -268,8 +318,11 @@ struct FlashcardsView: View {
             if let c = due.first {
                 VStack(spacing: 14) {
                     Text("Kutu \(c.box) · \(c.lesson)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Text(showBack ? c.front.replacingOccurrences(of: "_____", with: "【\(c.back)】") : c.front)
-                        .font(.title3).multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 720)
+                    if c.kind == "gorsel" { OcclusionReview(card: c, revealed: showBack).frame(maxWidth: 760, maxHeight: 520) }
+                    else {
+                        Text(showBack ? c.front.replacingOccurrences(of: "_____", with: "【\(c.back)】") : c.front)
+                            .font(.title3).multilineTextAlignment(.center).textSelection(.enabled).frame(maxWidth: 720)
+                    }
                     if showBack {
                         HStack(spacing: 12) {
                             Button("Bilmedim") { next(c, 0) }.keyboardShortcut("1", modifiers: [])

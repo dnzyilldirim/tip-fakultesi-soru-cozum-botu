@@ -49,6 +49,7 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 - Bilgi kartı (20) modelsiz boşluk seçimi: sorularda geçen en ayırt edici terim / birimli sayı. Kalite denetimi gerekli (Gemini İstek olabilir).
 - Beni sına (22) modelsiz puan = anahtar terim kapsaması; anlamı ölçmez. Neon değerlendirmesi düğmede.
 - Soru çalışması: şık ayrıştırma (küçük harf "a)" desteğiyle) M1 %98, M2 %86, M3 %88, M4 %93, M5 %95, M6 %85 (≥4 şık). Kalan ~%10 PDF'te gör'e düşüyor. Cevabı bilinmeyen sorularda "kendin işaretle". Deneme süresi soru başına 1,2 dk, ders payıyla orantılı seçim — doğru mu?
+- Görsel kart (21) elle kutu çizmeli; otomatik etiket bulma (Vision OCR ile şekildeki yazıları kutulama) sabah değerlendirilebilir.
 - Bağlantılar (24): eşik 0.08 kosinüs; "önce oku" = önceki modül ya da aynı branşta önceki oturum. Doğruluğu ölçülmedi.
 
 ## Soru çalışması + deneme (kullanıcı isteğiyle bu gece temeli kuruldu; "Soru çalışması" sekmesi)
@@ -58,9 +59,9 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 - [x] 14 İstatistik ekranı — ders/konu başarı yüzdesi, en zayıf konular.
 - [x] 27 Deneme sınavı
 
-## En son aşama (bu gece yapılmayacak)
-- [ ] 21 Görsel kapatma kartları
-- [ ] 28 Sesli özet
+## En son aşama (kullanıcı isteğiyle temeli kuruldu)
+- [x] 21 Görsel kapatma kartları (Ders öğrenme → Görsel kart: sayfada kutu çiz; tekrar Bilgi kartları sırasında)
+- [x] 28 Sesli özet (ders kartında "Sesli dinle", macOS Türkçe sesi; hız Ayarlar → Görünüm)
 
 ## Bağımlılıklar
 2 → 1, 20 · 4 → 1 · 1 → 8, 15, 16, 17, 18, 25 · 2 → 10 · 6 → 7 · (yarın) 11 → 12, 13, 14, 27 · 14 → 25'in ikinci sürümü

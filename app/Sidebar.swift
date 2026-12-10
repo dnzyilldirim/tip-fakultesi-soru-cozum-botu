@@ -488,6 +488,7 @@ struct AppearanceSettings: View {
     @AppStorage("fontName") private var fontName = "System"
     @AppStorage("fontSize") private var fontSize = 16.0
     @AppStorage("lineSpacing") private var lineSpacing = 1.6
+    @AppStorage("speechRate") private var speechRate = 0.5
 
     let fonts = ["System"] + NSFontManager.shared.availableFontFamilies.filter { !$0.hasPrefix(".") }
 
@@ -504,6 +505,10 @@ struct AppearanceSettings: View {
                 HStack {
                     Slider(value: $lineSpacing, in: 1.2...2.2, step: 0.1) { Text("Satır aralığı") }
                     Text(String(format: "%.1f", lineSpacing)).monospacedDigit().frame(width: 44)
+                }
+                HStack {
+                    Slider(value: $speechRate, in: 0.35...0.65, step: 0.05) { Text("Sesli okuma hızı") }
+                    Text(String(format: "%.2f", speechRate)).monospacedDigit().frame(width: 44)
                 }
             }
             Text("ÖNİZLEME").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
