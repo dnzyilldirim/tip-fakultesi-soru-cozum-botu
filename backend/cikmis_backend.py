@@ -1008,6 +1008,7 @@ Araç kullanma, dosya okuma; yalnızca metin olarak yanıt ver. Her soru için T
 <soru kimliği>: <aday numarası>
 Her adayın yanında dersin alt başlıkları ve soruya en yakın iki ipucu kesit var. Kesitler dersin yalnızca küçük parçalarıdır;
 kesitte tam cümle geçmese bile branş, alt başlıklar ve tıp bilginle sorunun hangi derse ait olduğunu seç.
+Adaylar farklı modüllerden olabilir (D3 M1, D3 M2 …): konu hangi modülün dersindeyse onu seç, aynı branş diye başka modülün sorusunu bu modüle bağlama.
 Yalnızca sorudaki ana konu/etken adayların HİÇBİRİNE ait değilse 0 yaz.
 
 {items}"""
@@ -1218,6 +1219,11 @@ def cmd_index(req: dict):
     con.commit()
     if req.get("remap") == "missing":
         qs = [r["id"] for r in DBM.rows(con, "SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id WHERE q.donem=? AND q.modul=? AND m.qid IS NULL", (donem, modul))]
+    elif req.get("remap") == "multi_redo":
+        # Dönem sonu (final/büt) sorularında modelsiz ve "model" kararları yeniden kurulur (opus/gemini korunur)
+        qs = [r["id"] for r in DBM.rows(con, """SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
+                                               WHERE q.donem=? AND q.modul=? AND COALESCE(q.multi, 0) = 1
+                                                 AND (m.method IS NULL OR m.method NOT IN ('opus', 'gemini'))""", (donem, modul))]
     elif req.get("remap") == "keep_model":
         # Modelin verdiği kararlar korunur (yeniden token harcanmaz); geri kalanı modelsiz yeniden kurulur
         qs = [r["id"] for r in DBM.rows(con, """SELECT q.id FROM questions q LEFT JOIN mappings m ON m.qid = q.id
@@ -1269,7 +1275,9 @@ def cmd_index(req: dict):
             decided[qid] = {"method": "yok", "lesson": f"D{donem} M{ix.note_mod[nid]} · {lesson_of[nid]}", "score": inmod[0][0], "margin": lmargin}
             continue
         elif inmod and (lmargin < LESSON_MARGIN_ASK or broken):
-            cands = inmod[:6]
+            # Dönem sonu sorusunda modül de belirsiz olabilir: yarı bu modülden, yarı diğer modüllerden aday
+            # (İstek 11: yalnızca modül içi aday verilince modül dışı soruların 9/20'si zorla bir M3 dersine bağlanıyordu)
+            cands = (inmod[:4] + [x for x in ranked if ix.note_mod[x[1]] != modul][:4]) if multi else inmod[:6]
         elif inmod:
             s_, nid, ci_ = inmod[0]
             decided[qid] = {"method": "idf", "note_id": nid, "chunk": ix.rows[ci_], "score": s_, "margin": lmargin}
