@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import Vision
 
 // MARK: - Görsel kapatma kartları (21): not sayfasında etiketlerin üstüne kutu çiz → kart; tekrarda kutular kapalı.
 // Kart: cards.kind = "gorsel", front = {"page": n, "rects": [[x, y, w, h], …]} (0–1 arası, sol üst köken), back = not PDF yolu.
@@ -56,6 +57,8 @@ struct OcclusionEditor: View {
                     Menu("Soru çıkan sayfalar") {
                         ForEach(hot.sorted(), id: \.self) { p in Button("s. \(p + 1)") { page = p; rects = [] } }
                     }.frame(width: 170).disabled(hot.isEmpty)
+                    Button { autoBoxes() } label: { Label("Etiketleri bul", systemImage: "text.viewfinder") }
+                        .help("Sayfadaki kısa yazıları (şekil etiketleri) otomatik kutular; istemediğin kutuya tıklayıp sil")
                     Button("Geri al") { _ = rects.popLast() }.disabled(rects.isEmpty)
                     Button("Kart olarak kaydet (\(rects.count))") { save() }.buttonStyle(.borderedProminent).disabled(rects.isEmpty)
                 }
@@ -66,7 +69,9 @@ struct OcclusionEditor: View {
                     let fit = fitRect(img.size, in: g.size)
                     ZStack(alignment: .topLeading) {
                         Image(nsImage: img).resizable().frame(width: fit.width, height: fit.height)
-                        ForEach(Array(rects.enumerated()), id: \.offset) { _, r in box(r, fit, Color.orange.opacity(0.85)) }
+                        ForEach(Array(rects.enumerated()), id: \.offset) { i, r in
+                            box(r, fit, Color.orange.opacity(0.85)).onTapGesture { if i < rects.count { rects.remove(at: i) } }
+                        }
                         if let d = drag { box(d, fit, Color.orange.opacity(0.4)) }
                     }
                     .frame(width: fit.width, height: fit.height)
@@ -89,6 +94,24 @@ struct OcclusionEditor: View {
             NotePDF.ensure(noteID) { p in path = p; failed = p == nil; if let f = hot.sorted().first { page = f }; render() }
         }
         .onChange(of: page) { _, _ in render() }
+    }
+
+    /// Vision ile kısa metin satırları (≤ 4 kelime, ≤ 40 karakter): şekil etiketleri için aday kutular
+    func autoBoxes() {
+        guard let img, let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLanguages = ["tr-TR", "en-US"]
+        req.recognitionLevel = .accurate
+        try? VNImageRequestHandler(cgImage: cg).perform([req])
+        let found = (req.results ?? []).compactMap { o -> CGRect? in
+            guard let t = o.topCandidates(1).first?.string, t.count <= 40, t.split(separator: " ").count <= 4,
+                  t.contains(where: \.isLetter) else { return nil }
+            let b = o.boundingBox
+            return CGRect(x: b.minX - 0.003, y: 1 - b.maxY - 0.003, width: b.width + 0.006, height: b.height + 0.006)
+        }
+        // Başlık gibi sayfanın üst %12'sindeki satırlar hariç
+        rects += found.filter { $0.minY > 0.12 && !rects.contains($0) }
+        saved = found.isEmpty ? "Kısa yazı bulunamadı." : "\(found.count) etiket kutulandı; istemediklerine tıkla."
     }
 
     func render() { img = path.flatMap { NotePDF.image($0, page: page) } }

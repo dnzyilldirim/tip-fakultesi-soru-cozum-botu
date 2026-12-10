@@ -36,9 +36,9 @@ Bu geceki hedef: "Yarın" ve "En son aşama" hariç her şey, aşağıdaki sıra
 
 ## Sabah — Neon ile kusursuzlaştırma (kullanıcı isteği, 11 Ara)
 Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçirilecek. Hedef: **tüm oranlar %90 üstü.**
-- [ ] N1 Modül sınavlarında ders eşlemesi: ders düzeyinde %72 (modelsiz), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
+- [ ] N1 Modül sınavlarında ders eşlemesi: ders düzeyinde %72 (modelsiz; DB'de `tests/check_db_lessons.py` ile %61, emin etiketlerde %69 — 6 soru yanlışlıkla "yok"; aynı-grup oylaması denendi, fayda yok), dal düzeyinde %89, ilk-3'te %91 → belirsiz ~250 soru Neon low'a ilk-3 adayla (≈5 çağrı/modül).
 - [ ] N2 Final/büt modül ayrımı: 61/80 → Neon ile belirsizler; final/büt ders eşlemesi.
-- [ ] N3 Tekrar grupları: benzer geri çağırma 30/57 (kesinlik %100) → eşik/Neon doğrulaması.
+- [ ] N3 Tekrar grupları: bu gece modelsiz aynı %58→%95 (kesinlik %76), benzer %36→%61 (kesinlik %89). Kalan: Neon doğrulaması / zincirleme (union-find) kesinlik kaybı.
 - [ ] N4 Bu gece kurulan özelliklerin algoritmaları (aşağıdaki "Sabah sorulacaklar").
 
 ### Sabah sorulacaklar (düşük kalanlar / kullanıcı kararı gerekenler)
@@ -49,7 +49,7 @@ Bu gece her şey modelsiz en iyi hâliyle kuruldu; sabah birlikte gözden geçir
 - Bilgi kartı (20) modelsiz boşluk seçimi: sorularda geçen en ayırt edici terim / birimli sayı. Kalite denetimi gerekli (Gemini İstek olabilir).
 - Beni sına (22) modelsiz puan = anahtar terim kapsaması; anlamı ölçmez. Neon değerlendirmesi düğmede.
 - Soru çalışması: şık ayrıştırma (küçük harf "a)" desteğiyle) M1 %98, M2 %86, M3 %88, M4 %93, M5 %95, M6 %85 (≥4 şık). Kalan ~%10 PDF'te gör'e düşüyor. Cevabı bilinmeyen sorularda "kendin işaretle". Deneme süresi soru başına 1,2 dk, ders payıyla orantılı seçim — doğru mu?
-- Görsel kart (21) elle kutu çizmeli; otomatik etiket bulma (Vision OCR ile şekildeki yazıları kutulama) sabah değerlendirilebilir.
+- Görsel kart (21): "Etiketleri bul" Vision OCR ile kısa yazıları kutular (≤4 kelime, üst %12 hariç); fazlası tıklayıp silinir. Gerçek şekillerde denenmedi.
 - Bağlantılar (24): eşik 0.08 kosinüs; "önce oku" = önceki modül ya da aynı branşta önceki oturum. Doğruluğu ölçülmedi.
 
 ## Soru çalışması + deneme (kullanıcı isteğiyle bu gece temeli kuruldu; "Soru çalışması" sekmesi)
