@@ -84,6 +84,7 @@ CREATE INDEX IF NOT EXISTS g_gid ON qgroups(gid);
 -- Güvenilir eşlemeler (ısı haritası, ağırlık, plan, öğrenme, çalışma bunu kullanır):
 -- yalnızca 2026–2029 tek sınav dosyaları (final/büt, toplu, haftalık ve 160+ soruluk derlemeler hariç), model/Opus kararı ya da belirgin idf (ders farkı ≥ 1.15).
 -- uq: aynı soru farklı yıllarda/kopyalarda bir kez sayılsın diye tekrar grubu kimliği.
+CREATE TABLE IF NOT EXISTS qopts (qid TEXT PRIMARY KEY, stem TEXT, opts TEXT);
 DROP VIEW IF EXISTS solid;
 CREATE VIEW solid AS
 SELECT m.qid, m.note_id, m.chunk_idx, m.lesson, m.method, q.donem, q.modul, q.exam_id, q.exam_year, q.text,

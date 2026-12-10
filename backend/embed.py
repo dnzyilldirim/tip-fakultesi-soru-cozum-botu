@@ -154,7 +154,9 @@ class VecIndex:
         for i, r in enumerate(ix.rows):
             self.first.setdefault(r["note_id"], i)
         self.vecs = {nid: got[nid] for nid in self.first if nid in got}
-        self.ok = len(self.vecs) > 0.8 * max(1, len(self.first))
+        # Eski yıl notları (modul ≥ 100) vektörsüz olabilir: kapsama yalnızca etkin modüllerin notlarıyla ölçülür
+        active = [n for n in self.first if ix.note_mod.get(n, 0) < 100]
+        self.ok = sum(n in self.vecs for n in active) > 0.8 * max(1, len(active))
 
     def rank_notes(self, qv: list[float], mods: set[int] | None = None) -> list[tuple[float, str, int]]:
         nm = self.ix.note_mod
@@ -164,7 +166,7 @@ class VecIndex:
 
 
 def rrf(bm25: list[tuple[float, str, int]], vec: list[tuple[float, str, int]], k: int = RRF_K, top: int = 50,
-        emb_w: float = 1.2) -> list[tuple[float, str, int]]:
+        emb_w: float = 0.70) -> list[tuple[float, str, int]]:   # Gemini sweep: 1.2 top-1'i %69,5→%61 düşürüyor; 0.70 korur
     """Ağırlıklı Reciprocal Rank Fusion (not düzeyinde). Parça: BM25'in en iyi parçası, yoksa notun ilk parçası."""
     sc: dict[str, float] = {}
     chunk: dict[str, int] = {}

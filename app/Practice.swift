@@ -22,6 +22,17 @@ enum ErrorType: String, CaseIterable { case bilmiyordum, ikiSik = "iki_sik", dik
 
 extension AppState {
     /// "… A) x B) y …" → kök + şıklar (A'dan başlayıp sırayla en az 3 şık)
+    /// Modelin böldüğü şıklar (qopts tablosu; yoksa boş)
+    static var fixedOptions: [String: (String, [(String, String)])] {
+        var out: [String: (String, [(String, String)])] = [:]
+        for r in DB.shared.query("SELECT qid, stem, opts FROM qopts") {
+            guard let id = r["qid"] as? String, let js = (r["opts"] as? String)?.data(using: .utf8),
+                  let d = try? JSONSerialization.jsonObject(with: js) as? [String: String], d.count >= 3 else { continue }
+            out[id] = (r["stem"] as? String ?? "", d.keys.sorted().map { ($0, d[$0]!) })
+        }
+        return out
+    }
+
     static func splitOptions(_ text: String) -> (String, [(String, String)]) {
         let re = try! NSRegularExpression(pattern: #"(?:^|\n|\s)\(?([A-Ea-e])\s?[\)\.\-:]\s*"#)
         let ns = text as NSString
@@ -53,11 +64,14 @@ extension AppState {
             """
         var args: [Any?] = [donem, modul]
         if let n = note { sql += " AND m.note_id = ?"; args.append(n) }
+        let fixed = Self.fixedOptions
         var seen = Set<String>()
         return DB.shared.query(sql + " GROUP BY m.uq ORDER BY q.exam_year DESC, q.exam_id, q.q_index", args).compactMap { r in
             let id = r["id"] as? String ?? ""
             guard seen.insert(id).inserted else { return nil }
-            let (stem, opts) = Self.splitOptions(r["text"] as? String ?? "")
+            var (stem, opts) = Self.splitOptions(r["text"] as? String ?? "")
+            // Kuralla ayrılamayan sorular: modelin böldüğü kök/şıklar (qopts) varsa onlar
+            if opts.count < 4, let id = r["id"] as? String, let fx = fixed[id] { (stem, opts) = fx }
             let k = (r["answer_key"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(1)).uppercased() }
             let s = (r["sol"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(1)).uppercased() }
             return PQ(id: id, examID: r["exam_id"] as? String ?? "", examName: r["exam_name"] as? String ?? "", year: r["exam_year"] as? String ?? "",

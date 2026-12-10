@@ -1557,8 +1557,55 @@ def cmd_pipeline(req: dict):
     except Exception as e:  # noqa: BLE001
         log(f"eski yıl notları atlandı: {e}")
     build_groups(con, donem, modul)
+    try:
+        cmd_fix_options({**req, "_inner": True})
+    except Exception as e:  # noqa: BLE001
+        log(f"şık bölme atlandı: {e}")
     emit(type="pipeline", asked=len(reps), old=old)
     emit(type="done")
+
+
+SPLIT_OPTS = """Aşağıdaki tıp sınavı sorularının metni PDF'ten bozuk çıktı; kök ile şıkları ayır. Metni DEĞİŞTİRME, yeniden yazma,
+yalnızca böl (satır sonu/boşluk düzeltmesi serbest). Şık harfleri metinde kaybolmuşsa sırayla A, B, C, D, E ver.
+Gerçekten şık yoksa (açık uçlu, görselli) "siklar": {{}} yaz.
+Çıktı yalnızca JSON dizi: [{{"id": "S1", "kok": "…", "siklar": {{"A": "…", "B": "…"}}}}]
+
+{items}"""
+
+
+def cmd_fix_options(req: dict):
+    """Şıkları kuralla ayrılamayan (< 4 şık) sayım kümesindeki soruları modele böldürür → qopts tablosu (uygulama önce buna bakar)."""
+    import study as ST
+    donem, modul = int(req["donem"]), int(req["modul"])
+    pt = (req.get("participants") or [None])[0]
+    con = DBM.connect(CACHE)
+    con.execute("CREATE TABLE IF NOT EXISTS qopts (qid TEXT PRIMARY KEY, stem TEXT, opts TEXT)")
+    done = {r[0] for r in con.execute("SELECT qid FROM qopts")}
+    rows = [r for r in con.execute("SELECT DISTINCT q.id, q.text FROM solid s JOIN questions q ON q.id = s.qid WHERE s.donem=? AND s.modul=?",
+                                   (donem, modul)).fetchall() if r[0] not in done and len(ST.options(r[1])[1]) < 4]
+    fixed = 0
+    for b in range(0, len(rows), 20):
+        part = rows[b:b + 20]
+        keys = {f"S{i + 1}": r[0] for i, r in enumerate(part)}
+        body = "\n\n".join(f"{k}: {(r[1] or '')[:1500]}" for k, r in zip(keys, part))
+        try:
+            raw = rerank_call(pt, SPLIT_OPTS.format(items=body))
+            m = re.search(r"\[.*\]", raw, re.S)
+            items = json.loads(m.group(0)) if m else []
+        except Exception as e:  # noqa: BLE001
+            log(f"şık bölme başarısız: {e}")
+            continue
+        for it in items:
+            qid, opts = keys.get(str(it.get("id"))), it.get("siklar") or {}
+            if qid and isinstance(opts, dict):
+                ok = {k.upper(): str(v).strip() for k, v in opts.items() if k.upper() in "ABCDE" and str(v).strip()}
+                con.execute("INSERT OR REPLACE INTO qopts VALUES (?,?,?)", (qid, str(it.get("kok", "")).strip(), json.dumps(ok, ensure_ascii=False)))
+                fixed += len(ok) >= 3
+        con.commit()
+        emit(type="index", stage="Şıklar ayrıştırılıyor", done=min(b + 20, len(rows)), total=len(rows))
+    emit(type="fix_options", asked=len(rows), fixed=fixed)
+    if not req.get("_inner"):
+        emit(type="done")
 
 
 def cmd_groups(donem: int, modul: int):
@@ -2054,10 +2101,10 @@ def main():
             cmd_download(args[0], args[1])
         elif cmd == "study":
             cmd_study(json.loads(sys.stdin.read()))
-        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes", "pipeline"):
+        elif cmd in ("solve", "summary", "notefile", "chat", "index", "remap_opus", "old_notes", "pipeline", "fix_options"):
             req = json.loads(sys.stdin.read())
             {"solve": cmd_solve, "summary": cmd_summary, "notefile": cmd_notefile, "chat": cmd_chat,
-             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes, "pipeline": cmd_pipeline}[cmd](req)
+             "index": cmd_index, "remap_opus": cmd_remap_opus, "old_notes": cmd_old_notes, "pipeline": cmd_pipeline, "fix_options": cmd_fix_options}[cmd](req)
         else:
             raise SystemExit(f"bilinmeyen komut: {cmd}")
     except Exception as e:  # noqa: BLE001
